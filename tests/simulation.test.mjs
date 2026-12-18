@@ -34,7 +34,7 @@ test("renders the simulation controls and presets", async (t) => {
   assert.match(html, /Counterpoint/);
   assert.match(html, />3D</);
   assert.match(html, />4D</);
-  assert.match(html, /Custom/);
+  assert.match(html, /Rules &amp; ecology/);
   assert.match(html, /Tesseract/);
   assert.match(html, /Auto · Organ/);
   assert.match(html, />Prism</);
@@ -43,7 +43,7 @@ test("renders the simulation controls and presets", async (t) => {
   assert.match(html, /aria-label="Named prebuilt simulations"/);
   assert.equal((html.match(/role="menuitem"/g) ?? []).length, 15);
   assert.match(html, /aria-controls="custom-rules-panel"/);
-  assert.doesNotMatch(html, /aria-label="Custom rules"/);
+  assert.match(html, /Canvas tools/);
   assert.match(html, /New dance/);
   assert.match(html, /Controls/);
   assert.match(html, /Full screen/);
@@ -52,7 +52,7 @@ test("renders the simulation controls and presets", async (t) => {
   assert.match(html, /aria-label="Simulation controls"/);
   assert.match(html, /measuring · 2D/);
   assert.match(html, /Show performance details/);
-  assert.match(html, /⌃,/);
+  assert.match(html, /Ctrl/);
   assert.match(html, />Space</);
   assert.match(html, />About</);
   assert.match(html, /aria-controls="about-panel"/);
@@ -100,4 +100,13 @@ test("the tesseract joins 16 vertices with 32 distinct edges", async () => {
   assert.equal(edges.size, 32);
   assert.equal(vertices.size, 16);
   for (const degree of vertices.values()) assert.equal(degree, 4);
+});
+
+test("framing follows the swarm in both orientations and ignores removed dots", async () => {
+  const { fitScale } = await import("../app/Framing.ts");
+  const points = new Float32Array([-1, -1, 1, 1, 40, 40]);
+  assert.equal(fitScale(points, 2, 1280, 720, 2), 0.88);
+  assert.equal(fitScale(points, 2, 390, 844, 2), 0.88);
+  assert.equal(fitScale(points.map(x => x / 2).subarray(0, 4), 2, 800, 800, 2), 1.76);
+  assert.equal(fitScale(new Float32Array(), 4, 600, 800, 4), 1);
 });

@@ -12,6 +12,8 @@ import {
   type InteractionTool,
   type SimulationPerformance,
 } from "./GpuSimulation";
+import { fitScale } from "./Framing";
+import { ControlIcon } from "./ControlIcon";
 import { AmbientOrgan } from "./AmbientOrgan";
 import { isPointerHeadingToRect } from "./PointerIntent";
 import { compileIndexFormula, validateIndexFormula } from "./RelationshipRules";
@@ -367,7 +369,7 @@ const SPECIAL_PRESETS: Preset[] = [
   {
     id: "tesseract",
     label: "Tesseract",
-    summary: "Follow pulses along 32 edges. Shift-drag to rotate through W.",
+    summary: "A cube within a cube. Watch the two swap places as the fourth dimension turns.",
     config: {
       ...ORIGINAL_CONFIG,
       topology: "tesseract",
@@ -385,7 +387,7 @@ const SPECIAL_PRESETS: Preset[] = [
   {
     id: "depth",
     label: "3D",
-    summary: "The same social forces move through depth under a rotating camera.",
+    summary: "Drag to orbit the swarm. Ctrl-click to push dots away.",
     config: {
       ...ORIGINAL_CONFIG,
       count: 80_000,
@@ -486,7 +488,7 @@ function readSharedScenario(search: string): SharedScenario | null {
   )
     ? toolValue as InteractionTool
     : "hole";
-  const interactionTool = dimensions < 3 && requestedTool === "orbit" ? "hole" : requestedTool;
+  const interactionTool = requestedTool === "orbit" ? "hole" : requestedTool;
   const friendRule = validFormula(parameters.get(key("fr", "friendRule")), baseline.friendRule);
   const enemyRule = validFormula(parameters.get(key("er", "enemyRule")), baseline.enemyRule);
   const rotationValues = parameters.get("o")?.split(",").map(Number) ??
@@ -734,7 +736,7 @@ function getMusicIntensity(config: SimulationConfig, running: boolean) {
 }
 
 export function DotSimulation() {
-  const [hideControls] = useState(() =>
+  const [hideControls, setHideControls] = useState(() =>
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("hud") === "0",
   );
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -790,7 +792,8 @@ export function DotSimulation() {
   const [interactionTool, setInteractionTool] = useState<InteractionTool>("hole");
   const [brushRadius, setBrushRadius] = useState(0.42);
   const [interactionStatus, setInteractionStatus] = useState("");
-  const [transportOpen, setTransportOpen] = useState(true);
+  const cpuScale = useRef(0.8);
+  const painting = useRef<number | null>(null);
   const [fullscreenActive, setFullscreenActive] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
   const [spinning, setSpinning] = useState(false);
@@ -911,6 +914,8 @@ export function DotSimulation() {
       setCustomOpen(false);
       setAboutOpen(false);
       setActiveMode(mode);
+      setInteractionTool("hole");
+      setInteractionStatus("");
       if (mode === "tesseract") updateViewRotation(TESSERACT_VIEW.yaw, TESSERACT_VIEW.pitch, 0, 0);
       const preset = PRESETS.find((item) => item.id === mode);
       if (preset) {
@@ -935,17 +940,8 @@ export function DotSimulation() {
     closePrebuilts();
     setAboutOpen(false);
     setPerformanceOpen(false);
-    setActiveMode("custom");
-    setTransportOpen(true);
     setCustomOpen((value) => !value);
   }, [closePrebuilts]);
-
-  const toggleTransport = useCallback(() => {
-    setTransportOpen((open) => {
-      if (open) setCustomOpen(false);
-      return !open;
-    });
-  }, []);
 
   const closeCustom = useCallback(() => {
     setCustomOpen(false);
@@ -966,6 +962,7 @@ export function DotSimulation() {
 
   const updateCustom = useCallback(
     <Key extends keyof SimulationConfig>(key: Key, value: SimulationConfig[Key]) => {
+      setActiveMode("custom");
       const previousConfig = configRef.current;
       let nextConfig = { ...previousConfig, [key]: value };
       const gpu = gpuRef.current;
@@ -1000,6 +997,7 @@ export function DotSimulation() {
   );
 
   const setEcologyEnabled = useCallback((enabled: boolean) => {
+    setActiveMode("custom");
     if (enabled) {
       ecologyPreviousDimensionsRef.current = configRef.current.dimensions;
       setInteractionTool((tool) => tool === "orbit" ? "hole" : tool);
@@ -1047,15 +1045,15 @@ export function DotSimulation() {
   }, [ruleDrafts]);
 
   const applyInteraction = useCallback(
-    (modelX: number, modelY: number) => {
+    (modelX: number, modelY: number, tool = interactionTool) => {
       const activeConfig = configRef.current;
-      if (interactionTool === "orbit") {
+      if (tool === "orbit") {
         setInteractionStatus("Orbit is active. Drag the canvas to rotate the view.");
         return;
       }
       if (gpuRef.current) {
         const nextCount = gpuRef.current.interact(
-          interactionTool,
+          tool,
           modelX,
           modelY,
           brushRadius,
@@ -1068,9 +1066,9 @@ export function DotSimulation() {
           setInteractionStatus(`Added ${nextCount - activeConfig.count} dots.`);
         } else {
           setInteractionStatus(
-            interactionTool === "hole"
+            tool === "hole"
               ? "Half-second repulsive pulse applied."
-              : interactionTool === "remove"
+              : tool === "remove"
                 ? activeConfig.ecology
                   ? "Killed colonies burst into conserved atomic dots."
                   : "Removed dots inside the brush."
@@ -1081,7 +1079,7 @@ export function DotSimulation() {
       }
 
       const dance = danceRef.current;
-      if (interactionTool === "add") {
+      if (tool === "add") {
         const added = Math.min(32, maximumCount - activeConfig.count);
         if (added <= 0) return;
         const nextConfig = { ...activeConfig, count: activeConfig.count + added };
@@ -1104,7 +1102,7 @@ export function DotSimulation() {
         return;
       }
 
-      if (interactionTool === "hole") {
+      if (tool === "hole") {
         repulsiveFieldsRef.current = [
           ...repulsiveFieldsRef.current,
           {
@@ -1136,28 +1134,26 @@ export function DotSimulation() {
 
   const selectInteractionTool = useCallback((tool: InteractionTool) => {
     setInteractionTool(tool);
-    setActiveMode("custom");
     setInteractionStatus(
-      tool === "orbit"
+      tool === "hole" ? "Ctrl-click the swarm to repel dots." : tool === "orbit"
         ? "Orbit active. Shift-drag rotates through W in 4D."
-        : `${tool === "hole" ? "Repel pulse" : tool === "add" ? "Add dots" : "Remove dots"} active.`,
+        : `${tool === "add" ? "Add dots" : "Remove dots"} active.`,
     );
     if (window.matchMedia("(max-width: 900px)").matches) {
       setCustomOpen(false);
-      setTransportOpen(false);
       requestAnimationFrame(() => canvasRef.current?.focus());
     }
   }, []);
 
   const interactFromPointer = useCallback(
-    (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    (event: ReactPointerEvent<HTMLCanvasElement>, tool = interactionTool) => {
       const bounds = event.currentTarget.getBoundingClientRect();
-      const shortEdge = Math.min(bounds.width, bounds.height);
-      const modelX = (4 * (event.clientX - bounds.left - bounds.width / 2)) / shortEdge;
-      const screenY = (4 * (event.clientY - bounds.top - bounds.height / 2)) / shortEdge;
-      applyInteraction(modelX, gpuRef.current ? -screenY : screenY);
+      const scale = (gpuRef.current?.viewScale ?? cpuScale.current) * Math.min(bounds.width, bounds.height) / 2;
+      const modelX = (event.clientX - bounds.left - bounds.width / 2) / scale;
+      const screenY = (event.clientY - bounds.top - bounds.height / 2) / scale;
+      applyInteraction(modelX, gpuRef.current ? -screenY : screenY, tool);
     },
-    [applyInteraction],
+    [applyInteraction, interactionTool],
   );
 
   useEffect(() => {
@@ -1192,13 +1188,17 @@ export function DotSimulation() {
     (event: ReactPointerEvent<HTMLCanvasElement>) => {
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
-      const customToolActive = activeMode === "custom";
-      const shouldOrbit = configRef.current.dimensions >= 3 && (
-        !customToolActive ||
-        interactionTool === "orbit" ||
-        event.button === 2 ||
-        event.altKey
-      );
+      if (hideControls || !hudVisible) {
+        setHideControls(false);
+        setHudVisible(true);
+        return;
+      }
+      if (event.ctrlKey && event.button === 0) {
+        interactFromPointer(event, "hole");
+        return;
+      }
+      const brush = interactionTool === "add" || interactionTool === "remove";
+      const shouldOrbit = configRef.current.dimensions >= 3 && (!brush || event.button === 2 || event.altKey);
       if (shouldOrbit) {
         setSpinning(false);
         orbitGestureRef.current = {
@@ -1212,11 +1212,12 @@ export function DotSimulation() {
         };
         return;
       }
-      if (customToolActive && interactionTool !== "orbit" && event.button === 0) {
+      if (brush && event.button === 0) {
+        painting.current = event.pointerId;
         interactFromPointer(event);
       }
     },
-    [activeMode, interactionTool, interactFromPointer],
+    [hideControls, hudVisible, interactionTool, interactFromPointer],
   );
 
   const moveCanvasGesture = useCallback(
@@ -1255,17 +1256,18 @@ export function DotSimulation() {
         return;
       }
       if (
-        activeMode === "custom" &&
-        interactionTool !== "orbit" &&
+        painting.current === event.pointerId &&
+        (interactionTool === "add" || interactionTool === "remove") &&
         event.buttons === 1
       ) {
         interactFromPointer(event);
       }
     },
-    [activeMode, interactionTool, interactFromPointer, updateViewRotation],
+    [interactionTool, interactFromPointer, updateViewRotation],
   );
 
   const finishCanvasOrbit = useCallback((pointerId: number) => {
+    if (painting.current === pointerId) painting.current = null;
     if (orbitGestureRef.current?.pointerId !== pointerId) return;
     orbitGestureRef.current = null;
     setOrbiting(false);
@@ -1293,9 +1295,6 @@ export function DotSimulation() {
     queueMicrotask(() => {
       if (cancelled) return;
       const sharedScenario = readSharedScenario(window.location.search);
-      if (window.matchMedia("(max-width: 900px)").matches && !sharedScenario?.customOpen) {
-        setTransportOpen(false);
-      }
       if (sharedScenario) {
         configRef.current = sharedScenario.config;
         ecologyPreviousDimensionsRef.current = sharedScenario.ecologyReturnDimensions;
@@ -1577,6 +1576,8 @@ export function DotSimulation() {
       dance.enemies[dancer] = Math.floor(Math.random() * activeConfig.count);
     };
 
+    let nextFit = 0;
+    let targetScale = 0.8;
     const draw = (frameTime: number) => {
       const activeConfig = configRef.current;
       const rawElapsedMilliseconds = Math.max(0.01, frameTime - previousFrameTime);
@@ -1643,7 +1644,12 @@ export function DotSimulation() {
       context.fillStyle = color.dot;
 
       const positions = danceRef.current.positions;
-      const scale = Math.min(width, height) / 4;
+      if (frameTime >= nextFit) {
+        targetScale = fitScale(positions, 2, width, height, 2);
+        nextFit = frameTime + 300;
+      }
+      cpuScale.current += (targetScale - cpuScale.current) * (1 - Math.exp(-4 * elapsedSeconds));
+      const scale = Math.min(width, height) * cpuScale.current / 2;
       const centerX = width / 2;
       const centerY = height / 2;
 
@@ -1674,14 +1680,17 @@ export function DotSimulation() {
 
   useEffect(() => {
     if (!customOpen) return;
-    requestAnimationFrame(() => {
-      customPanelRef.current?.querySelector<HTMLElement>(".select-row select")?.focus();
+    const focusFrame = requestAnimationFrame(() => {
+      customPanelRef.current?.querySelector<HTMLElement>(".panel-close")?.focus();
     });
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") closeCustom();
     };
     window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
+    return () => {
+      cancelAnimationFrame(focusFrame);
+      window.removeEventListener("keydown", closeOnEscape);
+    };
   }, [closeCustom, customOpen]);
 
   useEffect(() => {
@@ -1931,7 +1940,16 @@ export function DotSimulation() {
   }, [acquireWakeLock]);
 
   useEffect(() => {
-    if (hideControls) return;
+    if (hideControls) {
+      const restore = (event: KeyboardEvent) => {
+        if (event.key === "Escape") {
+          setHideControls(false);
+          setHudVisible(true);
+        }
+      };
+      window.addEventListener("keydown", restore);
+      return () => window.removeEventListener("keydown", restore);
+    }
     let hideTimer = window.setTimeout(() => setHudVisible(false), 10_000);
     const revealHud = () => {
       setHudVisible(true);
@@ -1964,7 +1982,7 @@ export function DotSimulation() {
 
   const activePreset = PRESETS.find((preset) => preset.id === activeMode);
   const activeIsPrebuilt = PREBUILT_PRESETS.some((preset) => preset.id === activeMode);
-  const customToolActive = activeMode === "custom";
+  const customToolActive = interactionTool === "add" || interactionTool === "remove";
   const activeToolLabel = {
     hole: "Repel pulse",
     add: "Add dots",
@@ -1978,17 +1996,17 @@ export function DotSimulation() {
     >
       <canvas
         ref={canvasRef}
-        className={`dance-floor ${customToolActive && interactionTool !== "orbit" ? "interactive" : ""} ${config.dimensions >= 3 && (!customToolActive || interactionTool === "orbit") ? "orbitable" : ""} ${orbiting ? "orbiting" : ""}`}
+        className={`dance-floor ${customToolActive ? "interactive" : ""} ${config.dimensions >= 3 && !customToolActive ? "orbitable" : ""} ${orbiting ? "orbiting" : ""}`}
         aria-label={
           config.dimensions >= 3
-            ? `${config.dimensions}D dot field. ${customToolActive && interactionTool !== "orbit" ? `${activeToolLabel} tool active. Alt-drag or secondary-drag to orbit.` : "Drag to orbit."}`
+            ? `${config.dimensions}D dot field. ${customToolActive ? `${activeToolLabel} tool active. Alt-drag or secondary-drag to orbit.` : "Drag to orbit."}`
             : customToolActive
               ? `Interactive 2D dot field. ${activeToolLabel} tool active.`
               : "2D dot simulation"
         }
-        aria-disabled={!customToolActive && config.dimensions === 2}
+        aria-description="Ctrl-click to repel dots. Escape restores hidden controls."
         data-generation={generation}
-        tabIndex={customToolActive || config.dimensions >= 3 ? 0 : -1}
+        tabIndex={0}
         onPointerDown={beginCanvasGesture}
         onPointerMove={moveCanvasGesture}
         onPointerUp={endCanvasGesture}
@@ -1996,7 +2014,7 @@ export function DotSimulation() {
         onLostPointerCapture={(event) => finishCanvasOrbit(event.pointerId)}
         onContextMenu={(event) => event.preventDefault()}
         onKeyDown={(event: ReactKeyboardEvent<HTMLCanvasElement>) => {
-          if (customToolActive && interactionTool !== "orbit" && event.key === "Enter") {
+          if (customToolActive && event.key === "Enter") {
             event.preventDefault();
             applyInteraction(0, 0);
           } else if (config.dimensions >= 3 && event.key.startsWith("Arrow")) {
@@ -2182,356 +2200,317 @@ export function DotSimulation() {
         </div>
       </section>
 
-      {customOpen && (
-        <aside
-          ref={customPanelRef}
-          id="custom-rules-panel"
-          className="custom-panel"
-          aria-label="Custom rules"
-        >
-          <div className="panel-heading">
-            <div>
-              <p className="eyebrow">Rule workshop</p>
-              <h2>Custom</h2>
-            </div>
-            <button
-              type="button"
-              className="panel-close"
-              onClick={closeCustom}
-              aria-label="Close custom rules"
-            >
-              ×
-            </button>
-          </div>
-
-          <div className="select-row">
-            <label htmlFor="dimensions">Dimensions</label>
-            <select
-              id="dimensions"
-              value={config.dimensions}
-              onChange={(event) =>
-                updateCustom(
-                  "dimensions",
-                  Number(event.target.value) as SimulationConfig["dimensions"],
-                )
-              }
-              disabled={engineLabel === "CPU fallback" || config.ecology}
-            >
-              <option value={2}>2D plane</option>
-              <option value={3}>3D space</option>
-              <option value={4}>4D projection</option>
-            </select>
-          </div>
-
-          <div className="select-row">
-            <label htmlFor="topology">Relationships</label>
-            <select
-              id="topology"
-              value={config.topology}
-              onChange={(event) =>
-                updateCustom("topology", event.target.value as Topology)
-              }
-            >
-              <option value="random">Random</option>
-              <option value="tesseract">Tesseract edges</option>
-              <option value="ring">Chained ring</option>
-              <option value="cliques">Friend cliques</option>
-              <option value="formula">Index formulas</option>
-            </select>
-          </div>
-
-          {config.topology === "formula" && (
-            <div className="formula-editor">
-              <p className="section-label">Relationship functions</p>
-              <label htmlFor="friend-rule">Friend index</label>
-              <input
-                id="friend-rule"
-                value={ruleDrafts.friend}
-                spellCheck={false}
-                onChange={(event) =>
-                  setRuleDrafts((value) => ({ ...value, friend: event.target.value }))
-                }
-              />
-              <label htmlFor="enemy-rule">Enemy index</label>
-              <input
-                id="enemy-rule"
-                value={ruleDrafts.enemy}
-                spellCheck={false}
-                onChange={(event) =>
-                  setRuleDrafts((value) => ({ ...value, enemy: event.target.value }))
-                }
-              />
-              <p className="formula-help">
-                i = this dot, n = population, r = random index. Use + - * / % and parentheses.
-              </p>
-              <button type="button" onClick={applyRelationshipRules}>
-                Apply functions
-              </button>
-              {ruleError && <p className="formula-error" role="alert">{ruleError}</p>}
-            </div>
-          )}
-
-          <label className="toggle-row">
-            <span>
-              Ecology
-              <small>Conserve atoms through feeding and bursts</small>
-            </span>
-            <input
-              type="checkbox"
-              checked={config.ecology}
-              onChange={(event) => setEcologyEnabled(event.target.checked)}
-            />
-          </label>
-
-          <CountControl
-            key={config.count}
-            value={config.count}
-            maximum={maximumCount}
-            onChange={(value) => updateCustom("count", value)}
-          />
-          <RangeControl
-            label="Centre scale"
-            configKey="contraction"
-            value={config.contraction}
-            min={0.97}
-            max={1.01}
-            onChange={updateCustom}
-            help="Below 1.000 contracts toward the centre. Above 1.000 expands outward."
-            extentLabels={["0.970 contract", "1.000 neutral", "1.010 expand"]}
-          />
-          <RangeControl
-            label="Friend pull"
-            configKey="friendStep"
-            value={config.friendStep}
-            min={0}
-            max={0.08}
-            onChange={updateCustom}
-          />
-          <RangeControl
-            label="Enemy push"
-            configKey="enemyStep"
-            value={config.enemyStep}
-            min={0}
-            max={0.05}
-            onChange={updateCustom}
-          />
-          <RangeControl
-            label="Random rewiring"
-            configKey="rewireChance"
-            value={config.rewireChance}
-            min={0}
-            max={1}
-            onChange={updateCustom}
-            help="Gradually replaces fixed friend and enemy links with random ones."
-          />
-          <RangeControl
-            label="Churn / second"
-            configKey="churnRate"
-            value={config.churnRate}
-            min={0}
-            max={120}
-            onChange={updateCustom}
-          />
-          <p className="control-note">Each event replaces one dot with a new one.</p>
-          <RangeControl
-            label="Speed"
-            configKey="speed"
-            value={config.speed}
-            min={0.1}
-            max={4}
-            onChange={updateCustom}
-          />
-          <RangeControl
-            label="Dot size"
-            configKey="pointSize"
-            value={config.pointSize}
-            min={0.5}
-            max={3}
-            onChange={updateCustom}
-          />
-          <RangeControl
-            label="Trails"
-            configKey="trail"
-            value={config.trail}
-            min={0}
-            max={0.9}
-            onChange={updateCustom}
-          />
-
-          <div className="palette-row" role="group" aria-label="Dot colour">
-            <span>Colour</span>
-            {(["chalk", "ember", "ice"] as const).map((palette) => (
-              <button
-                key={palette}
-                type="button"
-                className={`palette ${palette} ${config.palette === palette ? "active" : ""}`}
-                aria-label={palette}
-                aria-pressed={config.palette === palette}
-                onClick={() => updateCustom("palette", palette)}
-              />
-            ))}
-          </div>
-
-          <div className="interaction-editor">
-            <p className="section-label">Canvas tool</p>
-            <div className="tool-picker" role="group" aria-label="Canvas interaction">
-              {(
-                [
-                  ["hole", "Repel pulse"],
-                  ["add", "Add dots"],
-                  ["remove", "Remove dots"],
-                  ...(config.dimensions >= 3 ? [["orbit", "Orbit"]] as const : []),
-                ] as const
-              ).map(([tool, label]) => (
-                <button
-                  key={tool}
-                  type="button"
-                  className={interactionTool === tool ? "active" : ""}
-                  aria-pressed={interactionTool === tool}
-                  onClick={() => selectInteractionTool(tool)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            {interactionTool !== "orbit" && (
-              <>
-                <div className="range-label">
-                  <label htmlFor="brush-radius">Brush radius</label>
-                  <output htmlFor="brush-radius">{brushRadius.toFixed(2)}</output>
-                </div>
-                <input
-                  id="brush-radius"
-                  type="range"
-                  min={0.08}
-                  max={1.2}
-                  step="any"
-                  value={brushRadius}
-                  onChange={(event) => setBrushRadius(Number(event.target.value))}
-                />
-                <button
-                  type="button"
-                  className="apply-center"
-                  onClick={() => applyInteraction(0, 0)}
-                >
-                  Apply at centre
-                </button>
-              </>
-            )}
-            {config.dimensions >= 3 && (
-              <button
-                type="button"
-                className="reset-view"
-                onClick={resetViewRotation}
-              >
-                Reset view <kbd>0</kbd>
-              </button>
-            )}
-            <p className="interaction-help">
-              {config.dimensions >= 3
-                ? interactionTool === "orbit"
-                  ? config.dimensions === 4
-                    ? "Drag or use arrow keys to orbit. Shift-drag or Shift+arrows rotates through W."
-                    : "Drag or use arrow keys to orbit."
-                  : "Paint with the selected tool. Alt-drag or secondary-drag orbits. Repel applies a half-second force pulse at the visible pointer position."
-                : "Repel applies a half-second force pulse. Add and remove act immediately."}
-            </p>
-            <p className="interaction-status" role="status">{interactionStatus}</p>
-          </div>
-        </aside>
-      )}
-
-      <div
-        className={`transport ${transportOpen ? "open" : "collapsed"}`}
+      <button
+        type="button"
+        ref={customButtonRef}
+        className="controls-trigger"
+        aria-expanded={customOpen}
+        aria-controls="custom-rules-panel"
+        onClick={toggleCustom}
+      >
+        <ControlIcon name="sliders" /> Controls
+      </button>
+      <aside
+        hidden={!customOpen}
+        ref={customPanelRef}
+        id="custom-rules-panel"
+        className="custom-panel"
         aria-label="Simulation controls"
       >
-        <div
-          id="transport-items"
-          className="transport-items"
-          aria-hidden={!transportOpen}
-        >
-          <button
-            ref={customButtonRef}
-            type="button"
-            className={customOpen ? "active" : activeMode === "custom" ? "configured" : ""}
-            aria-label={activeMode === "custom" ? "Custom controls, custom rule active" : "Custom controls"}
-            aria-expanded={customOpen}
-            aria-controls="custom-rules-panel"
-            onClick={toggleCustom}
-          >
-            Custom
-            <kbd aria-hidden="true">⌃,</kbd>
-          </button>
-          <button type="button" onClick={toggleRunning} aria-pressed={!running}>
-            {running ? "Pause" : "Play"}
-            <kbd aria-hidden="true">Space</kbd>
-          </button>
-          <button type="button" onClick={() => reset()}>
-            New dance
-            <kbd aria-hidden="true">N</kbd>
-          </button>
-          <button type="button" onClick={() => void toggleFullscreen()} aria-pressed={fullscreenActive}>
-            {fullscreenActive ? "Exit full screen" : "Full screen"}
-            <kbd aria-hidden="true">F</kbd>
-          </button>
+        <div className="panel-heading">
+          <h2>Controls</h2>
+          <button type="button" className="panel-close" onClick={closeCustom} aria-label="Close controls">×</button>
+        </div>
+        <div className="panel-body">
+          <div className="quick-actions">
+            <button type="button" onClick={toggleRunning} aria-pressed={!running}>
+              <ControlIcon name={running ? "pause" : "play"} />{running ? "Pause" : "Play"}
+              <kbd aria-hidden="true">Space</kbd>
+            </button>
+            <button type="button" onClick={() => reset()}>
+              <ControlIcon name="restart" />New dance
+              <kbd aria-hidden="true">N</kbd>
+            </button>
+            <button type="button" onClick={() => void toggleFullscreen()} aria-pressed={fullscreenActive}>
+              <ControlIcon name="full" />{fullscreenActive ? "Exit full screen" : "Full screen"}
+              <kbd aria-hidden="true">F</kbd>
+            </button>
+          </div>
           {config.dimensions >= 3 && (
             <div className="camera-controls">
               <button type="button" aria-pressed={spinning} onClick={() => setSpinning(!spinning)}>
-                {spinning ? "Stop spin" : "Spin"}
+                <ControlIcon name="spin" />{spinning ? "Stop spin" : "Spin"}
               </button>
-              <button type="button" onClick={() => updateViewRotation(0, -Math.PI / 2, 0, 0)}>Top</button>
-              <button type="button" onClick={resetViewRotation}>Reset</button>
+              <button type="button" onClick={() => updateViewRotation(0, -Math.PI / 2, 0, 0)}><ControlIcon name="top" />Top</button>
+              <button type="button" onClick={resetViewRotation}><ControlIcon name="reset" />Reset</button>
             </div>
           )}
-          <div className="audio-controls">
-            <button type="button" onClick={() => void toggleMusic()} aria-pressed={musicPlaying}>
-              {musicPlaying ? "Mute" : "Music"}
-              <kbd aria-hidden="true">M</kbd>
-            </button>
-            <label className="track-choice">
-              Track
-              <select value={track} onChange={(event) => setTrack(event.target.value as typeof track)}>
-                <option value="auto">Auto · {activeTrack === "prism" ? "Prism" : "Organ"}</option>
-                <option value="organ">Organ</option>
-                <option value="prism">Prism</option>
-              </select>
-            </label>
-            <label className="audio-volume" htmlFor="music-volume">
-              <span>Volume</span>
-              <input
-                id="music-volume"
-                type="range"
-                min={0}
-                max={1}
-                step="any"
-                value={musicVolume}
-                onChange={(event) => {
-                  const volume = Number(event.target.value);
-                  setMusicVolume(volume);
-                  musicRef.current?.setVolume(volume);
-                }}
-              />
-              <output htmlFor="music-volume">{Math.round(musicVolume * 100)}%</output>
-            </label>
-          </div>
-          <p className="shortcut-strip" aria-label="More keyboard shortcuts">
-            <span><kbd>R</kbd> random</span>
-            <span><kbd>2–4</kbd> dimension</span>
-            <span><kbd>0</kbd> view</span>
+          <p className="gesture-tip">
+            {config.dimensions >= 3 && "Drag to orbit. "}
+            {config.dimensions === 4 && "Shift-drag to turn through W. "}
+            <kbd>Ctrl</kbd> + click to repel.
           </p>
+          <details name="settings">
+            <summary><ControlIcon name="sound" />Music & volume</summary>
+            <div className="audio-controls">
+              <button type="button" onClick={() => void toggleMusic()} aria-pressed={musicPlaying}>
+                <ControlIcon name="sound" />{musicPlaying ? "Mute" : "Music"}
+                <kbd aria-hidden="true">M</kbd>
+              </button>
+              <label className="track-choice">
+                Track
+                <select value={track} onChange={(event) => setTrack(event.target.value as typeof track)}>
+                  <option value="auto">Auto · {activeTrack === "prism" ? "Prism" : "Organ"}</option>
+                  <option value="organ">Organ</option>
+                  <option value="prism">Prism</option>
+                </select>
+              </label>
+              <label className="audio-volume" htmlFor="music-volume">
+                <span>Volume</span>
+                <input
+                  id="music-volume"
+                  type="range"
+                  min={0}
+                  max={1}
+                  step="any"
+                  value={musicVolume}
+                  onChange={(event) => {
+                    const volume = Number(event.target.value);
+                    setMusicVolume(volume);
+                    musicRef.current?.setVolume(volume);
+                  }}
+                />
+                <output htmlFor="music-volume">{Math.round(musicVolume * 100)}%</output>
+              </label>
+            </div>
+          </details>
+          <details name="settings">
+            <summary><ControlIcon name="dots" />Dots & motion</summary>
+            <CountControl
+              key={config.count}
+              value={config.count}
+              maximum={maximumCount}
+              onChange={(value) => updateCustom("count", value)}
+            />
+            <RangeControl
+              label="Speed"
+              configKey="speed"
+              value={config.speed}
+              min={0.1}
+              max={4}
+              onChange={updateCustom}
+            />
+            <RangeControl
+              label="Dot size"
+              configKey="pointSize"
+              value={config.pointSize}
+              min={0.5}
+              max={3}
+              onChange={updateCustom}
+            />
+            <RangeControl
+              label="Trails"
+              configKey="trail"
+              value={config.trail}
+              min={0}
+              max={0.9}
+              onChange={updateCustom}
+            />
+
+            <div className="palette-row" role="group" aria-label="Dot colour">
+              <span>Colour</span>
+              {(["chalk", "ember", "ice"] as const).map((palette) => (
+                <button
+                  key={palette}
+                  type="button"
+                  className={`palette ${palette} ${config.palette === palette ? "active" : ""}`}
+                  aria-label={palette}
+                  aria-pressed={config.palette === palette}
+                  onClick={() => updateCustom("palette", palette)}
+                />
+              ))}
+            </div>
+          </details>
+          <details name="settings">
+            <summary><ControlIcon name="rules" />Rules & ecology</summary>
+            <div className="select-row">
+              <label htmlFor="dimensions">Dimensions</label>
+              <select
+                id="dimensions"
+                value={config.dimensions}
+                onChange={(event) =>
+                  updateCustom(
+                    "dimensions",
+                    Number(event.target.value) as SimulationConfig["dimensions"],
+                  )
+                }
+                disabled={engineLabel === "CPU fallback" || config.ecology}
+              >
+                <option value={2}>2D plane</option>
+                <option value={3}>3D space</option>
+                <option value={4}>4D projection</option>
+              </select>
+            </div>
+
+            <div className="select-row">
+              <label htmlFor="topology">Relationships</label>
+              <select
+                id="topology"
+                value={config.topology}
+                onChange={(event) =>
+                  updateCustom("topology", event.target.value as Topology)
+                }
+              >
+                <option value="random">Random</option>
+                <option value="tesseract">Tesseract edges</option>
+                <option value="ring">Chained ring</option>
+                <option value="cliques">Friend cliques</option>
+                <option value="formula">Index formulas</option>
+              </select>
+            </div>
+
+            {config.topology === "formula" && (
+              <div className="formula-editor">
+                <p className="section-label">Relationship functions</p>
+                <label htmlFor="friend-rule">Friend index</label>
+                <input
+                  id="friend-rule"
+                  value={ruleDrafts.friend}
+                  spellCheck={false}
+                  onChange={(event) =>
+                    setRuleDrafts((value) => ({ ...value, friend: event.target.value }))
+                  }
+                />
+                <label htmlFor="enemy-rule">Enemy index</label>
+                <input
+                  id="enemy-rule"
+                  value={ruleDrafts.enemy}
+                  spellCheck={false}
+                  onChange={(event) =>
+                    setRuleDrafts((value) => ({ ...value, enemy: event.target.value }))
+                  }
+                />
+                <p className="formula-help">
+                  i = this dot, n = population, r = random index. Use + - * / % and parentheses.
+                </p>
+                <button type="button" onClick={applyRelationshipRules}>
+                  Apply functions
+                </button>
+                {ruleError && <p className="formula-error" role="alert">{ruleError}</p>}
+              </div>
+            )}
+
+            <label className="toggle-row">
+              <span>
+                Ecology
+                <small>Conserve atoms through feeding and bursts</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={config.ecology}
+                onChange={(event) => setEcologyEnabled(event.target.checked)}
+              />
+            </label>
+
+            <RangeControl
+              label="Centre scale"
+              configKey="contraction"
+              value={config.contraction}
+              min={0.97}
+              max={1.01}
+              onChange={updateCustom}
+              help="Below 1.000 contracts toward the centre. Above 1.000 expands outward."
+              extentLabels={["0.970 contract", "1.000 neutral", "1.010 expand"]}
+            />
+            <RangeControl
+              label="Friend pull"
+              configKey="friendStep"
+              value={config.friendStep}
+              min={0}
+              max={0.08}
+              onChange={updateCustom}
+            />
+            <RangeControl
+              label="Enemy push"
+              configKey="enemyStep"
+              value={config.enemyStep}
+              min={0}
+              max={0.05}
+              onChange={updateCustom}
+            />
+            <RangeControl
+              label="Random rewiring"
+              configKey="rewireChance"
+              value={config.rewireChance}
+              min={0}
+              max={1}
+              onChange={updateCustom}
+              help="Gradually replaces fixed friend and enemy links with random ones."
+            />
+            <RangeControl
+              label="Churn / second"
+              configKey="churnRate"
+              value={config.churnRate}
+              min={0}
+              max={120}
+              onChange={updateCustom}
+            />
+            <p className="control-note">Each event replaces one dot with a new one.</p>
+          </details>
+          <details name="settings">
+            <summary><ControlIcon name="pointer" />Canvas tools</summary>
+            <div className="interaction-editor">
+              <p className="section-label">Canvas tool</p>
+              <div className="tool-picker" role="group" aria-label="Canvas interaction">
+                {(
+                  [
+                    ["hole", "Navigate"],
+                    ["add", "Add dots"],
+                    ["remove", "Remove dots"],
+                  ] as const
+                ).map(([tool, label]) => (
+                  <button
+                    key={tool}
+                    type="button"
+                    className={interactionTool === tool ? "active" : ""}
+                    aria-pressed={interactionTool === tool}
+                    onClick={() => selectInteractionTool(tool)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {interactionTool !== "orbit" && (
+                <>
+                  <div className="range-label">
+                    <label htmlFor="brush-radius">Brush radius</label>
+                    <output htmlFor="brush-radius">{brushRadius.toFixed(2)}</output>
+                  </div>
+                  <input
+                    id="brush-radius"
+                    type="range"
+                    min={0.08}
+                    max={1.2}
+                    step="any"
+                    value={brushRadius}
+                    onChange={(event) => setBrushRadius(Number(event.target.value))}
+                  />
+                  <button
+                    type="button"
+                    className="apply-center"
+                    onClick={() => applyInteraction(0, 0)}
+                  >
+                    {interactionTool === "hole" ? "Repel at centre" : "Apply at centre"}
+                  </button>
+                </>
+              )}
+              <p className="interaction-help">Navigate keeps the canvas free for orbiting. Add and remove paint directly on the swarm. Hold Alt to orbit while painting.</p>
+              <p className="interaction-status" role="status">{interactionStatus}</p>
+            </div>
+          </details>
           {transportStatus && <p className="transport-status" role="status">{transportStatus}</p>}
         </div>
-        <button
-          type="button"
-          className="transport-toggle"
-          aria-expanded={transportOpen}
-          aria-controls="transport-items"
-          onClick={toggleTransport}
-        >
-          Controls
-          <span aria-hidden="true">{transportOpen ? "×" : "☰"}</span>
-        </button>
-      </div>
+      </aside>
 
       {aboutOpen && (
         <aside

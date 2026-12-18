@@ -1,32 +1,38 @@
 # Dancing Dots
 
-In the original simulation, each of 1,000 dots moves toward a friend and
+In the [original simulation](https://dots.morgaes.is/?p=o), each of 1,000 dots moves toward a friend and
 away from an enemy. Watch the dots gather into knots, pull apart and regroup.
 Then [try a 3D variation](https://dots.morgaes.is/?p=depth) with 80,000 dots.
 
-[![A tesseract drawn in blue and orange dots against a dark background.](public/media/tesseract.jpg)](https://dots.morgaes.is/media/dots.mp4)
+[![A blue swarm of dots twists into clusters in 3D.](public/media/preview.gif)](https://dots.morgaes.is/watch.html)
 
-[Watch the 30-second preview with sound](https://dots.morgaes.is/media/dots.mp4)
+[Watch 30 seconds with sound](https://dots.morgaes.is/watch.html) ·
+[MP4](https://dots.morgaes.is/media/dots.mp4) ·
+[WebM](https://dots.morgaes.is/media/dots.webm)
 
 ## Things to try
 
-- **Change your viewpoint.** Drag to orbit the swarm. **Spin** turns the camera
-  around the vertical axis until you drag or stop it. **Top** looks straight
-  down. **Reset** returns to the front.
-- **Explore a fourth dimension.** Choose **Tesseract** and follow the pulses
-  along its 32 edges. Hold `Shift` while dragging to rotate through the fourth
-  dimension.
-- **Listen to the swarm.** Turn on **Music**. The **Auto** setting pairs 4D
-  with Prism, a pattern of bells over a bass line. Other modes use Organ.
-  Choose either score under **Track** to keep it as you switch modes.
-- **Grow a colony.** Open **Custom** and turn on **Ecology**. Watch colonies
-  feed, grow and burst back into individual dots.
+- **Part the swarm.** Hold Ctrl and click among the dots to push them away.
+  Press Space to freeze the pattern or resume motion.
+- **Explore the swarm.** Drag to orbit in 3D or 4D. Open **Controls** and
+  choose **Top** for a bird’s-eye view, **Spin** for a slow turn around the
+  vertical axis or **Reset** to face the front.
+- **Follow the blue cube.** A [tesseract](https://dots.morgaes.is/?p=tesseract)
+  is a four-dimensional cube. In the 3D projection, the blue cube appears
+  to pass through the orange one. The eight edges between them stay connected.
+  Shift-drag to turn it through the fourth dimension yourself.
+- **Add a soundtrack.** Under **Controls** → **Music & volume**, turn on
+  **Music**. **Auto** pairs the 4D views with **Prism** and the other views
+  with **Organ**. Pick a track to keep it playing across modes.
+- **Grow a colony.** Turn on **Ecology** under **Controls** → **Rules & ecology** to watch
+  colonies feed, grow and burst into individual dots.
 
-Press `Space` to pause or resume. The controls fade after ten seconds of
-inactivity. Move the pointer, tap the canvas or press a key to bring them back.
+The controls fade after ten seconds. Move the pointer or tap to bring them
+back.
 
-To record without controls, append `&hud=0` to a preset URL. For example,
-[open the 3D swarm without controls](https://dots.morgaes.is/?p=depth&hud=0).
+**Recording tip.** Add `&hud=0` to a preset URL, as in
+[3D without controls](https://dots.morgaes.is/?p=depth&hud=0). Click the
+canvas or press Escape to restore the controls.
 
 ## Run locally
 

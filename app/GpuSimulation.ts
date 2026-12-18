@@ -1,3 +1,4 @@
+import { fitScale } from "./Framing";
 import { edgePoint } from "./Tesseract";
 import { compileIndexFormula } from "./RelationshipRules";
 
@@ -133,8 +134,7 @@ void main() {
     nextPosition = position;
     return;
   }
-  float brushDistance = distance(projectForView(position).xy, u_brush.xy);
-  if (u_brushMode == 2 && brushDistance < u_brush.z) {
+  if (u_brushMode == 2 && distance(projectForView(position).xy, u_brush.xy) < u_brush.z) {
     nextPosition = vec4(40.0, 40.0, 0.0, 0.0);
     return;
   }
@@ -170,7 +170,7 @@ void main() {
   vec4 socialPosition = mix(position, simulatedPosition, u_simulationStep);
 
   vec2 repulsiveForce = vec2(0.0);
-  vec2 projectedPosition = projectForView(position).xy;
+  vec2 projectedPosition = u_repulsiveFieldCount > 0 ? projectForView(position).xy : vec2(0.0);
   for (int fieldIndex = 0; fieldIndex < 8; fieldIndex += 1) {
     if (fieldIndex >= u_repulsiveFieldCount) break;
     vec4 field = u_repulsiveFields[fieldIndex];
@@ -184,7 +184,7 @@ void main() {
     float falloff = 1.0 - smoothstep(0.0, field.z, fieldDistance);
     repulsiveForce += normalize(away) * field.w * falloff * falloff;
   }
-  socialPosition += screenForceToWorld(repulsiveForce * u_repulsiveStepScale);
+  if (u_repulsiveFieldCount > 0) socialPosition += screenForceToWorld(repulsiveForce * u_repulsiveStepScale);
 
   if (u_ecology == 1) {
     nextPosition = vec4(socialPosition.xy, position.z, position.w);
@@ -235,9 +235,11 @@ void main() {
   float perspectiveScale = 1.0;
 
   if (u_dimensions >= 4) {
+    float originalW = position.w;
     position.xw = rotatePair(position.xw, u_fourthRotation.x);
     position.yw = rotatePair(position.yw, u_fourthRotation.y);
-    v_fourth = clamp(0.5 + position.w * 0.28, 0.0, 1.0);
+    v_fourth = u_pulse >= 0.0 ? clamp(0.5 + originalW * 0.5, 0.0, 1.0)
+                              : clamp(0.5 + position.w * 0.28, 0.0, 1.0);
     float fourDimensionalPerspective = 2.8 / (3.8 - position.w);
     position.xyz *= fourDimensionalPerspective;
     perspectiveScale *= fourDimensionalPerspective;
@@ -287,7 +289,7 @@ void main() {
   if (dot(centered, centered) > 0.25) discard;
   if (u_dimensions >= 4 && v_fourth < 0.5 && dot(centered, centered) < 0.075) discard;
   float energyShade = u_ecology == 1 ? mix(0.45, 1.35, clamp(v_energy / 8.0, 0.0, 1.0)) : 1.0;
-  float visibility = u_dimensions >= 3 ? mix(0.24, 1.0, v_depth) : 1.0;
+  float visibility = u_dimensions >= 3 ? mix(0.40, 1.0, v_depth) : 1.0;
   float depthLight = u_dimensions >= 3 ? mix(0.62, 1.16, v_depth) : 1.0;
   vec3 depthColor = u_color * energyShade * depthLight;
   if (u_dimensions >= 4) {
@@ -367,6 +369,14 @@ export class GpuSimulation {
   private cameraFourthYaw = 0;
   private cameraFourthPitch = 0;
   private pulseTime = 0;
+  private fold = 0;
+  private readonly maxPointSize: number;
+  private sampleBuffer: WebGLBuffer | null = null;
+  private sampleFence: WebGLSync | null = null;
+  private sample = new Float32Array(0);
+  private nextSample = 0;
+  private targetScale = 0.8;
+  viewScale = 0.8;
   private ecologyCenter: [number, number] = [0, 0];
   private performanceElapsed = 0;
   private performanceFrames = 0;
@@ -398,6 +408,7 @@ export class GpuSimulation {
 
   private constructor(gl: WebGL2RenderingContext, config: GpuConfig) {
     this.gl = gl;
+    this.maxPointSize = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1];
     const maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
     this.maximumCount = Math.min(1_000_000, maxTextureSize * maxTextureSize);
     this.updateProgram = createProgram(gl, UPDATE_VERTEX_SHADER, UPDATE_FRAGMENT_SHADER);
@@ -448,6 +459,10 @@ export class GpuSimulation {
 
   reset(config: GpuConfig) {
     const gl = this.gl;
+    this.pulseTime = this.fold = this.nextSample = 0;
+    gl.deleteSync(this.sampleFence);
+    this.sampleFence = null;
+    this.viewScale = this.targetScale = config.topology === "tesseract" ? 0.46 : 0.8;
     this.count = Math.min(config.count, this.maximumCount);
     const headroom = Math.max(512, Math.ceil(this.count * 0.1));
     const reservedCount = Math.min(this.maximumCount, this.count + headroom);
@@ -562,12 +577,15 @@ export class GpuSimulation {
     const rawElapsedMilliseconds = Math.max(0.01, frameTime - this.previousFrameTime);
     const elapsedSeconds = Math.min(0.1, rawElapsedMilliseconds / 1000);
     this.previousFrameTime = frameTime;
-    if (running && config.topology === "tesseract") this.pulseTime += elapsedSeconds * config.speed;
+    const folding = config.topology === "tesseract" && config.dimensions === 4;
+    if (running && folding) this.pulseTime += elapsedSeconds * config.speed;
+    this.fold = folding ? this.pulseTime * 0.48 : 0;
     this.repulsiveFields = this.repulsiveFields.filter(
       (field) => field.expiresAt > frameTime,
     );
     let iterations = 0;
-    if (running) {
+    const fixedEdges = folding && config.friendStep === 0 && config.enemyStep === 0 && config.contraction === 1;
+    if (running && !fixedEdges) {
       this.iterationCarry += config.speed;
       iterations = Math.floor(this.iterationCarry);
       this.iterationCarry -= iterations;
@@ -595,6 +613,7 @@ export class GpuSimulation {
         this.respawn(Math.floor(Math.random() * this.count), undefined, undefined, config);
       }
     }
+    this.updateFraming(config, frameTime, elapsedSeconds);
     this.draw(config);
 
     this.performanceElapsed += rawElapsedMilliseconds;
@@ -859,6 +878,8 @@ export class GpuSimulation {
 
   destroy() {
     const gl = this.gl;
+    gl.deleteSync(this.sampleFence);
+    gl.deleteBuffer(this.sampleBuffer);
     gl.deleteTexture(this.positionTextures[0]);
     gl.deleteTexture(this.positionTextures[1]);
     gl.deleteTexture(this.friendTexture);
@@ -910,7 +931,7 @@ export class GpuSimulation {
       this.cameraPitch,
     ]);
     uniform2f(gl, this.updateProgram, "u_fourthRotation", [
-      this.cameraFourthYaw,
+      this.cameraFourthYaw + this.fold,
       this.cameraFourthPitch,
     ]);
     const brush = this.pendingBrush;
@@ -1120,7 +1141,7 @@ export class GpuSimulation {
       [point[0], point[3]] = rotatePairValues(
         point[0],
         point[3],
-        -this.cameraFourthYaw,
+        -(this.cameraFourthYaw + this.fold),
       );
     }
     return point;
@@ -1434,6 +1455,42 @@ export class GpuSimulation {
     }
   }
 
+  // A small asynchronous read avoids waiting for the GPU on each frame.
+  private updateFraming(config: GpuConfig, now: number, elapsed: number) {
+    const gl = this.gl;
+    if (this.sampleFence) {
+      const status = gl.clientWaitSync(this.sampleFence, 0, 0);
+      if (status !== gl.TIMEOUT_EXPIRED) {
+        gl.deleteSync(this.sampleFence);
+        this.sampleFence = null;
+        if (status !== gl.WAIT_FAILED) {
+          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.sampleBuffer);
+          gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.sample);
+          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+          this.targetScale = fitScale(this.sample, 4, this.width, this.height, config.dimensions,
+            this.cameraYaw, this.cameraPitch, this.cameraFourthYaw + this.fold, this.cameraFourthPitch);
+        }
+      }
+    }
+    const rate = this.targetScale < this.viewScale ? 9 : 3;
+    this.viewScale += (this.targetScale - this.viewScale) * (1 - Math.exp(-rate * elapsed));
+    if (this.sampleFence || now < this.nextSample) return;
+    this.nextSample = now + (config.topology === "tesseract" ? 85 : 300);
+    const width = Math.min(this.textureSize, this.count);
+    const rows = Math.max(1, Math.min(Math.floor(this.count / width), Math.floor(4096 / width)));
+    if (this.sample.length !== width * rows * 4) this.sample = new Float32Array(width * rows * 4);
+    this.sampleBuffer ??= gl.createBuffer();
+    if (!this.sampleBuffer) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D,
+      this.positionTextures[this.activeTexture], 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.sampleBuffer);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, this.sample.byteLength, gl.STREAM_READ);
+    gl.readPixels(0, 0, width, rows, gl.RGBA, gl.FLOAT, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    this.sampleFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  }
+
   private draw(config: GpuConfig) {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.renderFramebuffer);
@@ -1472,20 +1529,19 @@ export class GpuSimulation {
       this.cameraPitch,
     ]);
     uniform2f(gl, this.drawProgram, "u_fourthRotation", [
-      this.cameraFourthYaw,
+      this.cameraFourthYaw + this.fold,
       this.cameraFourthPitch,
     ]);
     const shortEdge = Math.min(this.width, this.height);
     uniform2f(gl, this.drawProgram, "u_viewScale", [
-      (shortEdge / this.width) * 0.5,
-      (shortEdge / this.height) * 0.5,
+      (shortEdge / this.width) * this.viewScale,
+      (shortEdge / this.height) * this.viewScale,
     ]);
-    const pointRange = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array;
     uniform1f(
       gl,
       this.drawProgram,
       "u_pointSize",
-      Math.min(config.pointSize * 2 * this.pixelRatio, pointRange[1]),
+      Math.min(config.pointSize * 2 * this.pixelRatio, this.maxPointSize),
     );
     uniform3f(gl, this.drawProgram, "u_color", config.color);
     uniform3f(gl, this.drawProgram, "u_background", config.background);
@@ -1641,13 +1697,20 @@ function bindTexture(
   uniform1i(gl, program, name, unit);
 }
 
+const uniforms = new WeakMap<WebGLProgram, Map<string, WebGLUniformLocation>>();
+
 function uniformLocation(
   gl: WebGL2RenderingContext,
   program: WebGLProgram,
   name: string,
 ) {
+  let cache = uniforms.get(program);
+  if (!cache) uniforms.set(program, cache = new Map());
+  const cached = cache.get(name);
+  if (cached) return cached;
   const location = gl.getUniformLocation(program, name);
   if (location === null) throw new Error(`Missing WebGL uniform: ${name}`);
+  cache.set(name, location);
   return location;
 }
 
