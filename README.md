@@ -4,9 +4,9 @@ In the original simulation, each of 1,000 dots moves toward a friend and
 away from an enemy. Watch the dots gather into knots, pull apart and regroup.
 Then [try a 3D variation](https://dots.morgaes.is/?p=depth) with 80,000 dots.
 
-[![A tesseract drawn in blue and orange dots against a dark background.](public/media/tesseract.jpg)](public/media/dots.mp4)
+[![A tesseract drawn in blue and orange dots against a dark background.](public/media/tesseract.jpg)](https://dots.morgaes.is/media/dots.mp4)
 
-[Watch the 30-second preview with sound](public/media/dots.mp4)
+[Watch the 30-second preview with sound](https://dots.morgaes.is/media/dots.mp4)
 
 ## Things to try
 
