@@ -734,6 +734,9 @@ function getMusicIntensity(config: SimulationConfig, running: boolean) {
 }
 
 export function DotSimulation() {
+  const [hideControls] = useState(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("hud") === "0",
+  );
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const prebuiltMenuRef = useRef<HTMLDivElement>(null);
   const prebuiltDropdownRef = useRef<HTMLDivElement>(null);
@@ -1331,7 +1334,7 @@ export function DotSimulation() {
       window.clearTimeout(urlUpdateTimerRef.current);
     }
     urlUpdateTimerRef.current = window.setTimeout(() => {
-      const search = sharedScenarioSearch({
+      const scenario = sharedScenarioSearch({
         activeMode,
         config,
         ruleDrafts,
@@ -1342,6 +1345,7 @@ export function DotSimulation() {
         ecologyReturnDimensions: ecologyPreviousDimensionsRef.current,
         viewRotation,
       });
+      const search = hideControls ? `${scenario || "?p=o"}&hud=0` : scenario;
       window.history.replaceState(
         window.history.state,
         "",
@@ -1360,6 +1364,7 @@ export function DotSimulation() {
     brushRadius,
     config,
     customOpen,
+    hideControls,
     interactionTool,
     ruleDrafts,
     running,
@@ -1926,6 +1931,7 @@ export function DotSimulation() {
   }, [acquireWakeLock]);
 
   useEffect(() => {
+    if (hideControls) return;
     let hideTimer = window.setTimeout(() => setHudVisible(false), 10_000);
     const revealHud = () => {
       setHudVisible(true);
@@ -1945,7 +1951,7 @@ export function DotSimulation() {
       window.removeEventListener("wheel", revealHud);
       window.removeEventListener("keydown", revealHud);
     };
-  }, [fullscreenActive]);
+  }, [fullscreenActive, hideControls]);
 
   useEffect(() => {
     musicRef.current?.setIntensity(getMusicIntensity(config, running));
@@ -1968,7 +1974,7 @@ export function DotSimulation() {
 
   return (
     <main
-      className={`simulation-shell ${!hudVisible ? "hud-hidden" : ""} ${aboutOpen ? "about-open" : ""}`}
+      className={`simulation-shell ${hideControls ? "recording" : ""} ${!hudVisible ? "hud-hidden" : ""} ${aboutOpen ? "about-open" : ""}`}
     >
       <canvas
         ref={canvasRef}

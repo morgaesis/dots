@@ -1350,3 +1350,12 @@ input[type="range"] {
     flex: auto;
   }
 }
+
+.simulation-shell.recording > :not(canvas) {
+  display: none;
+}
+
+.simulation-shell.recording canvas,
+.simulation-shell.hud-hidden canvas {
+  cursor: none;
+}

@@ -1,41 +1,44 @@
 # Dancing Dots
 
-Each dot moves toward a friend and away from an enemy. Change how the dots
-choose their partners and the swarm can form rings, split into groups or
-scatter.
+In the original simulation, each of 1,000 dots moves toward a friend and
+away from an enemy. Watch the dots gather into knots, pull apart and regroup.
+Then [try a 3D variation](https://dots.morgaes.is/?p=depth) with 80,000 dots.
 
-[Open the 3D simulation](https://dots.morgaes.is/?p=depth) and drag to orbit
-the swarm. Press **Space** to pause or resume. Choose **4D** and hold **Shift**
-while dragging to rotate through the fourth dimension.
+[![A tesseract drawn in blue and orange dots against a dark background.](public/media/tesseract.jpg)](public/media/dots.mp4)
 
-## Explore the swarm
+[Watch the 30-second preview with sound](public/media/dots.mp4)
 
-- **Tesseract** traces the 32 edges of a four-dimensional cube. Pulses move
-  along the edges while the camera stays still. Use a browser with WebGL2.
-- **Spin** turns around the vertical axis. Drag to stop it, choose **Top**
-  for an overhead view or **Reset** to face forward.
-- **Track** lets you choose Organ or Prism. Auto plays Prism in 4D and Organ
-  in 2D and 3D. Use **Music** if the browser blocks autoplay.
-- **Custom** includes the Ecology switch.
+## Things to try
 
-Controls hide after ten seconds of inactivity. Move the pointer, tap the
-canvas or press a key to bring them back.
+- **Change your viewpoint.** Drag to orbit the swarm. **Spin** turns the camera
+  around the vertical axis until you drag or stop it. **Top** looks straight
+  down. **Reset** returns to the front.
+- **Explore a fourth dimension.** Choose **Tesseract** and follow the pulses
+  along its 32 edges. Hold `Shift` while dragging to rotate through the fourth
+  dimension.
+- **Listen to the swarm.** Turn on **Music**. The **Auto** setting pairs 4D
+  with Prism, a pattern of bells over a bass line. Other modes use Organ.
+  Choose either score under **Track** to keep it as you switch modes.
+- **Grow a colony.** Open **Custom** and turn on **Ecology**. Watch colonies
+  feed, grow and burst back into individual dots.
+
+Press `Space` to pause or resume. The controls fade after ten seconds of
+inactivity. Move the pointer, tap the canvas or press a key to bring them back.
+
+To record without controls, append `&hud=0` to a preset URL. For example,
+[open the 3D swarm without controls](https://dots.morgaes.is/?p=depth&hud=0).
 
 ## Run locally
 
-Use Node.js 22.18 or later and npm.
+Use Node.js 22.18 or later, npm and a browser with WebGL2.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. Append `?p=depth` for the 3D preset.
-The address bar tracks the simulation settings, so you can copy the URL to
-share a scenario.
+Open the local URL Vite prints. Add `?p=tesseract` to start with the hypercube.
 
-## Test and build
-
-`npm test` checks the controls, relationship formulas and pointer navigation.
-`npm run build` type-checks the app and writes the static site to `dist/`.
-Use `npm run preview` to serve that build locally.
+- `npm test` checks the controls, geometry, pointer navigation and formula parser.
+- `npm run build` type-checks the app and writes the static site to `dist/`.
+- `npm run preview` serves that build locally.
