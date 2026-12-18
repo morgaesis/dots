@@ -1,4 +1,5 @@
-type RegistrationName = "principal" | "flute" | "tutti" | "pluck";
+type Track = "organ" | "prism";
+type RegistrationName = "glass" | "principal" | "flute" | "tutti" | "pluck";
 type ChordName = "Am" | "F" | "C" | "G" | "Dm" | "Em";
 
 type Chord = {
@@ -9,6 +10,7 @@ type Chord = {
 };
 
 const REGISTRATIONS: Record<RegistrationName, Array<[number, number]>> = {
+  glass: [[1, 1], [2.01, 0.20], [3.98, 0.08]],
   principal: [[1, 1], [2, 0.45], [3, 0.22], [4, 0.3], [6, 0.1], [8, 0.13]],
   flute: [[1, 1], [2, 0.3], [4, 0.1]],
   tutti: [[1, 1], [2, 0.55], [3, 0.35], [4, 0.4], [6, 0.2], [8, 0.22]],
@@ -66,6 +68,22 @@ export class AmbientOrgan {
   private accentBars = 0;
   private forceChordChange = false;
   private readonly barSeconds = 4;
+  private track: Track = "organ";
+  private prismBar = 0;
+
+  setTrack(track: Track) {
+    if (track === this.track) return;
+    this.track = track;
+    this.prismBar = 0;
+    if (!this.running || !this.context || !this.bus) return;
+    const now = this.context.currentTime;
+    this.bus.gain.cancelScheduledValues(now);
+    this.bus.gain.setTargetAtTime(0, now, 0.025);
+    for (const oscillator of this.oscillators) oscillator.stop(now + 0.15);
+    this.bus.gain.setTargetAtTime(this.volume, now + 0.16, 0.18);
+    this.nextBarTime = now + 0.2;
+    this.tick();
+  }
 
   get isRunning() {
     return this.running && this.context?.state === "running";
@@ -328,10 +346,52 @@ export class AmbientOrgan {
     if (this.accentBars > 0) this.accentBars -= 1;
   }
 
+  private schedulePrism(at: number) {
+    // A repeating bass line under two offset, mirrored bell phrases.
+    const chords = [
+      [38, 57, 64, 69, 72, 76],
+      [34, 53, 60, 65, 69, 74],
+      [41, 57, 60, 67, 72, 76],
+      [36, 55, 62, 67, 69, 74],
+    ];
+    const notes = chords[this.prismBar % chords.length];
+    const reverse = this.prismBar % 8 >= 4;
+    this.prismBar++;
+    this.voice({
+      at, midi: notes[0], registration: "flute", peak: 0.31,
+      attack: 0.42, hold: 2.9, release: 1.5, detune: 0.7,
+    });
+    for (const i of [1, 2]) {
+      this.voice({
+        at: at + (i - 1) * 0.25, midi: notes[i], registration: "flute",
+        peak: 0.12, attack: 0.65, hold: 2.5, release: 1.6, pan: i === 1 ? -0.4 : 0.4,
+      });
+    }
+    const phrase = [2, 3, 5, 4, 3, 2, 4, 3];
+    if (reverse) phrase.reverse();
+    phrase.forEach((note, beat) => {
+      const pan = beat % 2 ? 0.55 : -0.55;
+      this.voice({
+        at: at + beat * 0.5, midi: notes[note], registration: "glass",
+        peak: (beat % 4 ? 0.12 : 0.18) * (0.7 + this.intensity),
+        attack: 0.018, hold: 0.04, release: 1.9, pan, detune: 3,
+      });
+      if (beat % 3 === 0) this.voice({
+        at: at + beat * 0.5 + 0.375, midi: notes[note] + 12, registration: "glass",
+        peak: 0.045, attack: 0.04, hold: 0.02, release: 1.1, pan: -pan,
+      });
+    });
+  }
+
   private tick() {
     const context = this.context;
     if (!context || !this.running || !this.tone || !this.wet) return;
     while (this.nextBarTime < context.currentTime + 1.5) {
+      if (this.track === "prism") {
+        this.schedulePrism(this.nextBarTime);
+        this.nextBarTime += this.barSeconds;
+        continue;
+      }
       if (this.forceChordChange) {
         this.chord = pick(CHORDS[this.chord].next);
         this.barsLeft = pick(BAR_OPTIONS);

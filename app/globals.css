@@ -1160,7 +1160,7 @@ input[type="range"] {
   }
 
   .simulation-shell:has(.transport.open) .mode-caption {
-    bottom: 312px;
+    bottom: 440px;
   }
 
   .transport {
@@ -1193,7 +1193,7 @@ input[type="range"] {
   }
 
   .custom-panel {
-    bottom: 350px;
+    bottom: 440px;
   }
 
   .about-panel {
@@ -1292,5 +1292,61 @@ input[type="range"] {
   .performance-summary {
     transition: none;
     animation: none;
+  }
+}
+
+.camera-controls,
+.track-choice {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+
+.camera-controls button {
+  flex: 1;
+  justify-content: center;
+  padding: 0 6px;
+  border-bottom: 0;
+}
+
+.camera-controls button[aria-pressed="true"] {
+  color: var(--surface);
+  background: var(--ink);
+}
+
+.track-choice {
+  justify-content: space-between;
+  padding: 0 14px;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.track-choice select {
+  min-height: 40px;
+  background: transparent;
+  color: var(--ink);
+  color-scheme: dark;
+  font: inherit;
+}
+
+.transport.open .transport-items {
+  max-height: min(560px, calc(100dvh - 240px));
+  overflow-y: auto;
+}
+
+@media (max-width: 520px) {
+  .mode-menu > button,
+  .prebuilt-trigger {
+    flex: auto;
+    padding: 0 4px;
+    letter-spacing: 0.03em;
+    font-size: 9px;
+  }
+
+  .prebuilt-menu {
+    flex: auto;
   }
 }

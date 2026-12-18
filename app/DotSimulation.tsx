@@ -16,7 +16,7 @@ import { AmbientOrgan } from "./AmbientOrgan";
 import { isPointerHeadingToRect } from "./PointerIntent";
 import { compileIndexFormula, validateIndexFormula } from "./RelationshipRules";
 
-type Topology = "random" | "ring" | "cliques" | "formula";
+type Topology = "random" | "ring" | "cliques" | "formula" | "tesseract";
 type Palette = "chalk" | "ember" | "ice";
 
 type SimulationConfig = {
@@ -361,7 +361,27 @@ const PREBUILT_PRESETS: Preset[] = [
   },
 ];
 
+const TESSERACT_VIEW = { yaw: 0.55, pitch: -0.38, fourthYaw: 0, fourthPitch: 0 };
+
 const SPECIAL_PRESETS: Preset[] = [
+  {
+    id: "tesseract",
+    label: "Tesseract",
+    summary: "Follow pulses along 32 edges. Shift-drag to rotate through W.",
+    config: {
+      ...ORIGINAL_CONFIG,
+      topology: "tesseract",
+      count: 4096,
+      dimensions: 4,
+      contraction: 1,
+      friendStep: 0,
+      enemyStep: 0,
+      rewireChance: 0,
+      pointSize: 2,
+      trail: 0,
+      palette: "ice",
+    },
+  },
   {
     id: "depth",
     label: "3D",
@@ -443,7 +463,7 @@ function readSharedScenario(search: string): SharedScenario | null {
   const key = (short: string, legacy: string) => compact ? short : legacy;
   const dimensions = boundedNumber(parameters, key("d", "dimensions"), baseline.dimensions, 2, 4);
   const topologyValue = parameters.get(key("g", "topology"));
-  const topology = (["random", "ring", "cliques", "formula"] as const).includes(
+  const topology = (["random", "ring", "cliques", "formula", "tesseract"] as const).includes(
     topologyValue as Topology,
   )
     ? topologyValue as Topology
@@ -469,7 +489,8 @@ function readSharedScenario(search: string): SharedScenario | null {
   const interactionTool = dimensions < 3 && requestedTool === "orbit" ? "hole" : requestedTool;
   const friendRule = validFormula(parameters.get(key("fr", "friendRule")), baseline.friendRule);
   const enemyRule = validFormula(parameters.get(key("er", "enemyRule")), baseline.enemyRule);
-  const rotationValues = parameters.get("o")?.split(",").map(Number) ?? [];
+  const rotationValues = parameters.get("o")?.split(",").map(Number) ??
+    (activeMode === "tesseract" ? [TESSERACT_VIEW.yaw, TESSERACT_VIEW.pitch] : []);
 
   return {
     activeMode,
@@ -559,6 +580,7 @@ function sharedScenarioSearch(scenario: SharedScenario) {
   if (
     config.dimensions >= 3 &&
     (
+      scenario.activeMode === "tesseract" ||
       Math.abs(scenario.viewRotation.yaw) > 0.001 ||
       Math.abs(scenario.viewRotation.pitch) > 0.001 ||
       Math.abs(scenario.viewRotation.fourthYaw ?? 0) > 0.001 ||
@@ -768,6 +790,9 @@ export function DotSimulation() {
   const [transportOpen, setTransportOpen] = useState(true);
   const [fullscreenActive, setFullscreenActive] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
+  const [spinning, setSpinning] = useState(false);
+  const [track, setTrack] = useState<"auto" | "organ" | "prism">("auto");
+  const activeTrack = track === "auto" ? (config.dimensions === 4 ? "prism" : "organ") : track;
   const [musicPlaying, setMusicPlaying] = useState(false);
   const [musicVolume, setMusicVolume] = useState(0.38);
   const [transportStatus, setTransportStatus] = useState("");
@@ -854,12 +879,36 @@ export function DotSimulation() {
     [reset],
   );
 
+  const updateViewRotation = useCallback((
+    yaw: number,
+    pitch: number,
+    fourthYaw = viewRotationRef.current.fourthYaw ?? 0,
+    fourthPitch = viewRotationRef.current.fourthPitch ?? 0,
+  ) => {
+    setSpinning(false);
+    const next = {
+      yaw,
+      pitch: Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitch)),
+      fourthYaw,
+      fourthPitch,
+    };
+    viewRotationRef.current = next;
+    setViewRotation(next);
+    gpuRef.current?.setViewRotation(
+      next.yaw,
+      next.pitch,
+      next.fourthYaw,
+      next.fourthPitch,
+    );
+  }, []);
+
   const selectMode = useCallback(
     (mode: string) => {
       closePrebuilts();
       setCustomOpen(false);
       setAboutOpen(false);
       setActiveMode(mode);
+      if (mode === "tesseract") updateViewRotation(TESSERACT_VIEW.yaw, TESSERACT_VIEW.pitch, 0, 0);
       const preset = PRESETS.find((item) => item.id === mode);
       if (preset) {
         setRuleDrafts({
@@ -869,7 +918,7 @@ export function DotSimulation() {
         applyConfig({ ...preset.config });
       }
     },
-    [applyConfig, closePrebuilts],
+    [applyConfig, closePrebuilts, updateViewRotation],
   );
 
   const selectRandomPrebuilt = useCallback(() => {
@@ -917,6 +966,10 @@ export function DotSimulation() {
       const previousConfig = configRef.current;
       let nextConfig = { ...previousConfig, [key]: value };
       const gpu = gpuRef.current;
+      if (key === "topology" && value === "tesseract") {
+        selectMode("tesseract");
+        return;
+      }
       if (key === "count") {
         if (gpu) {
           nextConfig = {
@@ -940,7 +993,7 @@ export function DotSimulation() {
       configRef.current = nextConfig;
       setConfig(nextConfig);
     },
-    [interactionTool],
+    [interactionTool, selectMode],
   );
 
   const setEcologyEnabled = useCallback((enabled: boolean) => {
@@ -1104,27 +1157,28 @@ export function DotSimulation() {
     [applyInteraction],
   );
 
-  const updateViewRotation = useCallback((
-    yaw: number,
-    pitch: number,
-    fourthYaw = viewRotationRef.current.fourthYaw ?? 0,
-    fourthPitch = viewRotationRef.current.fourthPitch ?? 0,
-  ) => {
-    const next = {
-      yaw,
-      pitch: Math.max(-1.35, Math.min(1.35, pitch)),
-      fourthYaw,
-      fourthPitch,
+  useEffect(() => {
+    if (!spinning) return;
+    if (config.dimensions < 3) {
+      setSpinning(false);
+      return;
+    }
+    let last = performance.now();
+    let frame: number;
+    const turn = (now: number) => {
+      const view = viewRotationRef.current;
+      const yaw = (view.yaw + Math.min(100, now - last) * 0.00024) % (2 * Math.PI);
+      last = now;
+      viewRotationRef.current = { ...view, yaw };
+      gpuRef.current?.setViewRotation(yaw, view.pitch, view.fourthYaw, view.fourthPitch);
+      frame = requestAnimationFrame(turn);
     };
-    viewRotationRef.current = next;
-    setViewRotation(next);
-    gpuRef.current?.setViewRotation(
-      next.yaw,
-      next.pitch,
-      next.fourthYaw,
-      next.fourthPitch,
-    );
-  }, []);
+    frame = requestAnimationFrame(turn);
+    return () => {
+      cancelAnimationFrame(frame);
+      setViewRotation(viewRotationRef.current);
+    };
+  }, [spinning, config.dimensions]);
 
   const resetViewRotation = useCallback(() => {
     updateViewRotation(0, 0, 0, 0);
@@ -1143,7 +1197,7 @@ export function DotSimulation() {
         event.altKey
       );
       if (shouldOrbit) {
-        gpuRef.current?.setCameraInteractionActive(true);
+        setSpinning(false);
         orbitGestureRef.current = {
           pointerId: event.pointerId,
           startX: event.clientX,
@@ -1183,12 +1237,12 @@ export function DotSimulation() {
             updateViewRotation(
               rotation.yaw,
               rotation.pitch,
-              rotation.fourthYaw - deltaX * 0.006,
+              rotation.fourthYaw + deltaX * 0.006,
               rotation.fourthPitch - deltaY * 0.006,
             );
           } else {
             updateViewRotation(
-              rotation.yaw - deltaX * 0.006,
+              rotation.yaw + deltaX * 0.006,
               rotation.pitch - deltaY * 0.006,
             );
           }
@@ -1212,7 +1266,6 @@ export function DotSimulation() {
     if (orbitGestureRef.current?.pointerId !== pointerId) return;
     orbitGestureRef.current = null;
     setOrbiting(false);
-    gpuRef.current?.setCameraInteractionActive(false);
   }, []);
 
   const endCanvasGesture = useCallback(
@@ -1237,6 +1290,9 @@ export function DotSimulation() {
     queueMicrotask(() => {
       if (cancelled) return;
       const sharedScenario = readSharedScenario(window.location.search);
+      if (window.matchMedia("(max-width: 900px)").matches && !sharedScenario?.customOpen) {
+        setTransportOpen(false);
+      }
       if (sharedScenario) {
         configRef.current = sharedScenario.config;
         ecologyPreviousDimensionsRef.current = sharedScenario.ecologyReturnDimensions;
@@ -1728,7 +1784,7 @@ export function DotSimulation() {
       const started = await music.start();
       setMusicPlaying(started);
       if (started) {
-        setTransportStatus("The swarm is conducting an endless organ score.");
+        setTransportStatus("Music follows the swarm.");
       }
     } catch {
       setMusicPlaying(false);
@@ -1751,6 +1807,10 @@ export function DotSimulation() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    musicRef.current?.setTrack(activeTrack);
+  }, [activeTrack]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1866,13 +1926,11 @@ export function DotSimulation() {
   }, [acquireWakeLock]);
 
   useEffect(() => {
-    if (!fullscreenActive) return;
-
-    let hideTimer = window.setTimeout(() => setHudVisible(false), 2800);
+    let hideTimer = window.setTimeout(() => setHudVisible(false), 10_000);
     const revealHud = () => {
       setHudVisible(true);
       window.clearTimeout(hideTimer);
-      hideTimer = window.setTimeout(() => setHudVisible(false), 2800);
+      hideTimer = window.setTimeout(() => setHudVisible(false), 10_000);
     };
     window.addEventListener("pointermove", revealHud);
     window.addEventListener("pointerdown", revealHud);
@@ -1910,7 +1968,7 @@ export function DotSimulation() {
 
   return (
     <main
-      className={`simulation-shell ${fullscreenActive && !hudVisible ? "hud-hidden" : ""} ${aboutOpen ? "about-open" : ""}`}
+      className={`simulation-shell ${!hudVisible ? "hud-hidden" : ""} ${aboutOpen ? "about-open" : ""}`}
     >
       <canvas
         ref={canvasRef}
@@ -1944,9 +2002,9 @@ export function DotSimulation() {
                 ? rotation.yaw + 0.08
                 : rotation.yaw;
             const vertical = event.key === "ArrowUp"
-              ? rotation.pitch - 0.08
+              ? rotation.pitch + 0.08
               : event.key === "ArrowDown"
-                ? rotation.pitch + 0.08
+                ? rotation.pitch - 0.08
                 : rotation.pitch;
             if (config.dimensions === 4 && event.shiftKey) {
               const fourthYaw = event.key === "ArrowLeft"
@@ -1955,9 +2013,9 @@ export function DotSimulation() {
                   ? rotation.fourthYaw + 0.08
                   : rotation.fourthYaw;
               const fourthPitch = event.key === "ArrowUp"
-                ? rotation.fourthPitch - 0.08
+                ? rotation.fourthPitch + 0.08
                 : event.key === "ArrowDown"
-                  ? rotation.fourthPitch + 0.08
+                  ? rotation.fourthPitch - 0.08
                   : rotation.fourthPitch;
               updateViewRotation(rotation.yaw, rotation.pitch, fourthYaw, fourthPitch);
             } else {
@@ -2077,14 +2135,6 @@ export function DotSimulation() {
               ))}
             </div>
           </div>
-          <button
-            type="button"
-            className={config.ecology ? "active" : ""}
-            aria-pressed={config.ecology}
-            onClick={() => setEcologyEnabled(!config.ecology)}
-          >
-            Ecology
-          </button>
           {SPECIAL_PRESETS.map((preset) => (
             <button
               key={preset.id}
@@ -2177,6 +2227,7 @@ export function DotSimulation() {
               }
             >
               <option value="random">Random</option>
+              <option value="tesseract">Tesseract edges</option>
               <option value="ring">Chained ring</option>
               <option value="cliques">Friend cliques</option>
               <option value="formula">Index formulas</option>
@@ -2417,11 +2468,28 @@ export function DotSimulation() {
             {fullscreenActive ? "Exit full screen" : "Full screen"}
             <kbd aria-hidden="true">F</kbd>
           </button>
+          {config.dimensions >= 3 && (
+            <div className="camera-controls">
+              <button type="button" aria-pressed={spinning} onClick={() => setSpinning(!spinning)}>
+                {spinning ? "Stop spin" : "Spin"}
+              </button>
+              <button type="button" onClick={() => updateViewRotation(0, -Math.PI / 2, 0, 0)}>Top</button>
+              <button type="button" onClick={resetViewRotation}>Reset</button>
+            </div>
+          )}
           <div className="audio-controls">
             <button type="button" onClick={() => void toggleMusic()} aria-pressed={musicPlaying}>
               {musicPlaying ? "Mute" : "Music"}
               <kbd aria-hidden="true">M</kbd>
             </button>
+            <label className="track-choice">
+              Track
+              <select value={track} onChange={(event) => setTrack(event.target.value as typeof track)}>
+                <option value="auto">Auto · {activeTrack === "prism" ? "Prism" : "Organ"}</option>
+                <option value="organ">Organ</option>
+                <option value="prism">Prism</option>
+              </select>
+            </label>
             <label className="audio-volume" htmlFor="music-volume">
               <span>Volume</span>
               <input

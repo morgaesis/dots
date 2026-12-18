@@ -1,6 +1,7 @@
+import { edgePoint } from "./Tesseract";
 import { compileIndexFormula } from "./RelationshipRules";
 
-export type GpuTopology = "random" | "ring" | "cliques" | "formula";
+export type GpuTopology = "random" | "ring" | "cliques" | "formula" | "tesseract";
 export type InteractionTool = "hole" | "add" | "remove" | "orbit";
 
 export type SimulationPerformance = {
@@ -39,8 +40,6 @@ export type GpuConfig = {
 };
 
 const MAX_REPULSIVE_FIELDS = 8;
-const CAMERA_ROTATION_HOLD_MS = 2400;
-const CAMERA_ROTATION_RESUME_MS = 1800;
 
 const UPDATE_VERTEX_SHADER = `#version 300 es
 const vec2 corners[3] = vec2[3](
@@ -74,7 +73,6 @@ uniform vec4 u_repulsiveFields[8];
 uniform int u_repulsiveFieldCount;
 uniform float u_repulsiveStepScale;
 uniform float u_simulationStep;
-uniform float u_time;
 uniform vec2 u_viewRotation;
 uniform vec2 u_fourthRotation;
 
@@ -97,14 +95,13 @@ vec2 rotatePair(vec2 value, float angle) {
 
 vec4 projectForView(vec4 value) {
   if (u_dimensions >= 4) {
-    value.xw = rotatePair(value.xw, u_time * 0.23 + u_fourthRotation.x);
-    value.yw = rotatePair(value.yw, u_time * 0.17 + 0.7 + u_fourthRotation.y);
-    value.zw = rotatePair(value.zw, u_time * 0.11 + 1.3);
+    value.xw = rotatePair(value.xw, u_fourthRotation.x);
+    value.yw = rotatePair(value.yw, u_fourthRotation.y);
     value.xyz *= 2.8 / (3.8 - value.w);
   }
   if (u_dimensions >= 3) {
-    value.xz = rotatePair(value.xz, u_time * 0.13 + u_viewRotation.x);
-    value.yz = rotatePair(value.yz, u_time * 0.09 + 0.4 + u_viewRotation.y);
+    value.xz = rotatePair(value.xz, u_viewRotation.x);
+    value.yz = rotatePair(value.yz, u_viewRotation.y);
     value.xy *= 3.2 / (4.2 - value.z);
   }
   return value;
@@ -113,13 +110,12 @@ vec4 projectForView(vec4 value) {
 vec4 screenForceToWorld(vec2 force) {
   vec4 value = vec4(force, 0.0, 0.0);
   if (u_dimensions >= 3) {
-    value.yz = rotatePair(value.yz, -(u_time * 0.09 + 0.4 + u_viewRotation.y));
-    value.xz = rotatePair(value.xz, -(u_time * 0.13 + u_viewRotation.x));
+    value.yz = rotatePair(value.yz, -u_viewRotation.y);
+    value.xz = rotatePair(value.xz, -u_viewRotation.x);
   }
   if (u_dimensions >= 4) {
-    value.zw = rotatePair(value.zw, -(u_time * 0.11 + 1.3));
-    value.yw = rotatePair(value.yw, -(u_time * 0.17 + 0.7 + u_fourthRotation.y));
-    value.xw = rotatePair(value.xw, -(u_time * 0.23 + u_fourthRotation.x));
+    value.yw = rotatePair(value.yw, -u_fourthRotation.y);
+    value.xw = rotatePair(value.xw, -u_fourthRotation.x);
   }
   return value;
 }
@@ -206,8 +202,8 @@ uniform sampler2D u_positions;
 uniform int u_textureSize;
 uniform vec2 u_viewScale;
 uniform float u_pointSize;
+uniform float u_pulse;
 uniform int u_dimensions;
-uniform float u_time;
 uniform int u_ecology;
 uniform vec2 u_viewRotation;
 uniform vec2 u_fourthRotation;
@@ -239,9 +235,8 @@ void main() {
   float perspectiveScale = 1.0;
 
   if (u_dimensions >= 4) {
-    position.xw = rotatePair(position.xw, u_time * 0.23 + u_fourthRotation.x);
-    position.yw = rotatePair(position.yw, u_time * 0.17 + 0.7 + u_fourthRotation.y);
-    position.zw = rotatePair(position.zw, u_time * 0.11 + 1.3);
+    position.xw = rotatePair(position.xw, u_fourthRotation.x);
+    position.yw = rotatePair(position.yw, u_fourthRotation.y);
     v_fourth = clamp(0.5 + position.w * 0.28, 0.0, 1.0);
     float fourDimensionalPerspective = 2.8 / (3.8 - position.w);
     position.xyz *= fourDimensionalPerspective;
@@ -249,8 +244,8 @@ void main() {
   }
 
   if (u_dimensions >= 3) {
-    position.xz = rotatePair(position.xz, u_time * 0.13 + u_viewRotation.x);
-    position.yz = rotatePair(position.yz, u_time * 0.09 + 0.4 + u_viewRotation.y);
+    position.xz = rotatePair(position.xz, u_viewRotation.x);
+    position.yz = rotatePair(position.yz, u_viewRotation.y);
     v_depth = clamp(0.5 + position.z * 0.22, 0.0, 1.0);
     float threeDimensionalPerspective = 3.2 / (4.2 - position.z);
     position.xy *= threeDimensionalPerspective;
@@ -267,6 +262,11 @@ void main() {
   ) * (u_dimensions >= 4 ? 1.45 : 1.0) * (u_dimensions >= 3
     ? clamp(perspectiveScale, 0.52, 2.1) * mix(0.72, 1.42, v_depth)
     : 1.0);
+  if (u_pulse >= 0.0) {
+    float phase = float(gl_VertexID / 32) / 128.0;
+    float wave = fract(phase - u_pulse * 0.18 + float(gl_VertexID % 4) * 0.25);
+    gl_PointSize *= 1.0 + 1.8 * pow(wave, 14.0);
+  }
 }`;
 
 const DRAW_FRAGMENT_SHADER = `#version 300 es
@@ -366,10 +366,7 @@ export class GpuSimulation {
   private cameraPitch = 0;
   private cameraFourthYaw = 0;
   private cameraFourthPitch = 0;
-  private automaticRotationTime = performance.now() / 1000;
-  private automaticRotationRate = 1;
-  private cameraInteractionActive = false;
-  private automaticRotationResumeAt = 0;
+  private pulseTime = 0;
   private ecologyCenter: [number, number] = [0, 0];
   private performanceElapsed = 0;
   private performanceFrames = 0;
@@ -481,7 +478,10 @@ export class GpuSimulation {
 
     for (let index = 0; index < this.count; index += 1) {
       const offset = index * 4;
-      if (config.topology === "ring") {
+      if (config.topology === "tesseract") {
+        const samples = Math.ceil((this.count - index % 32) / 32);
+        positions.set(edgePoint(index % 32, Math.floor(index / 32) / Math.max(1, samples - 1)), offset);
+      } else if (config.topology === "ring") {
         const angle = (index / this.count) * Math.PI * 2;
         positions[offset] = Math.cos(angle);
         positions[offset + 1] = Math.sin(angle);
@@ -562,7 +562,7 @@ export class GpuSimulation {
     const rawElapsedMilliseconds = Math.max(0.01, frameTime - this.previousFrameTime);
     const elapsedSeconds = Math.min(0.1, rawElapsedMilliseconds / 1000);
     this.previousFrameTime = frameTime;
-    this.advanceAutomaticRotation(frameTime, elapsedSeconds);
+    if (running && config.topology === "tesseract") this.pulseTime += elapsedSeconds * config.speed;
     this.repulsiveFields = this.repulsiveFields.filter(
       (field) => field.expiresAt > frameTime,
     );
@@ -654,32 +654,10 @@ export class GpuSimulation {
     fourthPitch = this.cameraFourthPitch,
   ) {
     this.cameraYaw = yaw;
-    this.cameraPitch = Math.max(-1.35, Math.min(1.35, pitch));
+    this.cameraPitch = pitch;
     this.cameraFourthYaw = fourthYaw;
     this.cameraFourthPitch = fourthPitch;
     this.firstFrame = true;
-  }
-
-  setCameraInteractionActive(active: boolean) {
-    if (active) {
-      this.cameraInteractionActive = true;
-      this.automaticRotationRate = 0;
-      this.automaticRotationResumeAt = Number.POSITIVE_INFINITY;
-      return;
-    }
-    if (!this.cameraInteractionActive) return;
-    this.cameraInteractionActive = false;
-    this.automaticRotationRate = 0;
-    this.automaticRotationResumeAt = performance.now() + CAMERA_ROTATION_HOLD_MS;
-  }
-
-  getViewRotation() {
-    return {
-      yaw: this.cameraYaw,
-      pitch: this.cameraPitch,
-      fourthYaw: this.cameraFourthYaw,
-      fourthPitch: this.cameraFourthPitch,
-    };
   }
 
   setDimensions(previous: GpuConfig["dimensions"], next: GpuConfig["dimensions"]) {
@@ -927,7 +905,6 @@ export class GpuSimulation {
     uniform1i(gl, this.updateProgram, "u_ecology", config.ecology ? 1 : 0);
     uniform1f(gl, this.updateProgram, "u_repulsiveStepScale", repulsiveStepScale);
     uniform1f(gl, this.updateProgram, "u_simulationStep", simulationStep ? 1 : 0);
-    uniform1f(gl, this.updateProgram, "u_time", this.automaticRotationTime);
     uniform2f(gl, this.updateProgram, "u_viewRotation", [
       this.cameraYaw,
       this.cameraPitch,
@@ -1114,7 +1091,6 @@ export class GpuSimulation {
   }
 
   private screenPointToWorld(x: number, y: number, dimensions: GpuConfig["dimensions"]) {
-    const time = this.automaticRotationTime;
     const fourDimensionalScale = dimensions >= 4 ? 2.8 / 3.8 : 1;
     const threeDimensionalScale = dimensions >= 3 ? 3.2 / 4.2 : 1;
     const point = [
@@ -1127,25 +1103,24 @@ export class GpuSimulation {
       [point[1], point[2]] = rotatePairValues(
         point[1],
         point[2],
-        -(time * 0.09 + 0.4 + this.cameraPitch),
+        -this.cameraPitch,
       );
       [point[0], point[2]] = rotatePairValues(
         point[0],
         point[2],
-        -(time * 0.13 + this.cameraYaw),
+        -this.cameraYaw,
       );
     }
     if (dimensions >= 4) {
-      [point[2], point[3]] = rotatePairValues(point[2], point[3], -(time * 0.11 + 1.3));
       [point[1], point[3]] = rotatePairValues(
         point[1],
         point[3],
-        -(time * 0.17 + 0.7 + this.cameraFourthPitch),
+        -this.cameraFourthPitch,
       );
       [point[0], point[3]] = rotatePairValues(
         point[0],
         point[3],
-        -(time * 0.23 + this.cameraFourthYaw),
+        -this.cameraFourthYaw,
       );
     }
     return point;
@@ -1491,7 +1466,7 @@ export class GpuSimulation {
     );
     uniform1i(gl, this.drawProgram, "u_textureSize", this.textureSize);
     uniform1i(gl, this.drawProgram, "u_dimensions", config.dimensions);
-    uniform1f(gl, this.drawProgram, "u_time", this.automaticRotationTime);
+    uniform1f(gl, this.drawProgram, "u_pulse", config.topology === "tesseract" ? this.pulseTime : -1);
     uniform2f(gl, this.drawProgram, "u_viewRotation", [
       this.cameraYaw,
       this.cameraPitch,
@@ -1542,24 +1517,6 @@ export class GpuSimulation {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   }
 
-  private advanceAutomaticRotation(frameTime: number, elapsedSeconds: number) {
-    if (this.cameraInteractionActive || frameTime < this.automaticRotationResumeAt) {
-      this.automaticRotationRate = 0;
-      return;
-    }
-    if (this.automaticRotationResumeAt > 0) {
-      const progress = Math.min(
-        1,
-        (frameTime - this.automaticRotationResumeAt) / CAMERA_ROTATION_RESUME_MS,
-      );
-      this.automaticRotationRate = progress * progress * (3 - 2 * progress);
-      if (progress === 1) this.automaticRotationResumeAt = 0;
-    } else {
-      this.automaticRotationRate = 1;
-    }
-    this.automaticRotationTime += elapsedSeconds * this.automaticRotationRate;
-  }
-
   private makePerformanceSnapshot(
     config: GpuConfig,
     fps: number,
@@ -1590,7 +1547,7 @@ export class GpuSimulation {
 function rotatePairValues(first: number, second: number, angle: number): [number, number] {
   const sine = Math.sin(angle);
   const cosine = Math.cos(angle);
-  return [cosine * first - sine * second, sine * first + cosine * second];
+  return [cosine * first + sine * second, -sine * first + cosine * second];
 }
 
 function createProgram(

@@ -35,7 +35,9 @@ test("renders the simulation controls and presets", async (t) => {
   assert.match(html, />3D</);
   assert.match(html, />4D</);
   assert.match(html, /Custom/);
-  assert.match(html, /Ecology/);
+  assert.match(html, /Tesseract/);
+  assert.match(html, /Auto · Organ/);
+  assert.match(html, />Prism</);
   assert.match(html, /aria-expanded="false"/);
   assert.match(html, /aria-haspopup="menu"/);
   assert.match(html, /aria-label="Named prebuilt simulations"/);
@@ -80,4 +82,22 @@ test("preserves a diagonal pointer path from the prebuilt trigger into its menu"
   assert.equal(isPointerHeadingToRect(origin, { x: 520, y: 76 }, menu), true);
   assert.equal(isPointerHeadingToRect(origin, { x: 840, y: 59 }, menu), false);
   assert.equal(isPointerHeadingToRect(origin, { x: 900, y: 40 }, menu), false);
+});
+
+test("the tesseract joins 16 vertices with 32 distinct edges", async () => {
+  const { edgePoint } = await import("../app/Tesseract.ts");
+  const vertices = new Map();
+  const edges = new Set();
+  for (let edge = 0; edge < 32; edge++) {
+    const a = edgePoint(edge, 0);
+    const b = edgePoint(edge, 1);
+    assert.equal(a.filter((value, axis) => value !== b[axis]).length, 1);
+    edges.add([a.join(), b.join()].sort().join("|"));
+    for (const vertex of [a.join(), b.join()]) {
+      vertices.set(vertex, (vertices.get(vertex) ?? 0) + 1);
+    }
+  }
+  assert.equal(edges.size, 32);
+  assert.equal(vertices.size, 16);
+  for (const degree of vertices.values()) assert.equal(degree, 4);
 });

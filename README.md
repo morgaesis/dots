@@ -8,6 +8,19 @@ scatter.
 the swarm. Press **Space** to pause or resume. Choose **4D** and hold **Shift**
 while dragging to rotate through the fourth dimension.
 
+## Explore the swarm
+
+- **Tesseract** traces the 32 edges of a four-dimensional cube. Pulses move
+  along the edges while the camera stays still. Use a browser with WebGL2.
+- **Spin** turns around the vertical axis. Drag to stop it, choose **Top**
+  for an overhead view or **Reset** to face forward.
+- **Track** lets you choose Organ or Prism. Auto plays Prism in 4D and Organ
+  in 2D and 3D. Use **Music** if the browser blocks autoplay.
+- **Custom** includes the Ecology switch.
+
+Controls hide after ten seconds of inactivity. Move the pointer, tap the
+canvas or press a key to bring them back.
+
 ## Run locally
 
 Use Node.js 22.18 or later and npm.
