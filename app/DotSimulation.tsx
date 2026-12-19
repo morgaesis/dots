@@ -12,7 +12,7 @@ import {
   type InteractionTool,
   type SimulationPerformance,
 } from "./GpuSimulation";
-import { fitScale, Framing } from "./Framing";
+import { Framing } from "./Framing";
 import { ControlIcon } from "./ControlIcon";
 import { AmbientOrgan } from "./AmbientOrgan";
 import { isPointerHeadingToRect } from "./PointerIntent";
@@ -61,6 +61,8 @@ type ScreenWakeLock = {
 };
 
 type Preset = {
+  // Fixed short-edge scales calibrated from the spread over 2,400 updates.
+  zoom: number;
   id: string;
   label: string;
   summary: string;
@@ -104,6 +106,7 @@ const ORIGINAL_CONFIG: SimulationConfig = {
 
 const ORIGINAL_PRESET: Preset = {
   id: "original",
+  zoom: 0.55,
   label: "Original",
   summary: "Random friends and enemies. The exact 1,000-dot rule.",
   config: ORIGINAL_CONFIG,
@@ -112,6 +115,7 @@ const ORIGINAL_PRESET: Preset = {
 const PREBUILT_PRESETS: Preset[] = [
   {
     id: "rings",
+    zoom: 0.92,
     label: "Rings",
     summary: "Every dot follows the next dot in a chain. Enemies stay random.",
     config: {
@@ -128,6 +132,7 @@ const PREBUILT_PRESETS: Preset[] = [
   },
   {
     id: "flies",
+    zoom: 0.26,
     label: "Flies",
     summary: "Friend pull and enemy push are equal, making a restless cloud.",
     config: {
@@ -144,6 +149,7 @@ const PREBUILT_PRESETS: Preset[] = [
   },
   {
     id: "cliques",
+    zoom: 1.12,
     label: "Cliques",
     summary: "Small friend groups pull together while outsiders push apart.",
     config: {
@@ -161,6 +167,7 @@ const PREBUILT_PRESETS: Preset[] = [
   },
   {
     id: "orbitals",
+    zoom: 1.06,
     label: "Orbitals",
     summary: "Six thousand dots trace restrained loops with almost no rewiring.",
     config: {
@@ -178,6 +185,7 @@ const PREBUILT_PRESETS: Preset[] = [
   },
   {
     id: "fireflies",
+    zoom: 0.45,
     label: "Fireflies",
     summary: "Fast rewiring makes a bright, flickering cloud of brief alliances.",
     config: {
@@ -194,6 +202,7 @@ const PREBUILT_PRESETS: Preset[] = [
   },
   {
     id: "archipelago",
+    zoom: 1.19,
     label: "Archipelago",
     summary: "Dense cliques collect into islands separated by steady repulsion.",
     config: {
@@ -211,6 +220,7 @@ const PREBUILT_PRESETS: Preset[] = [
   },
   {
     id: "mirror-dance",
+    zoom: 2.04,
     label: "Mirror Dance",
     summary: "Each dot follows its opposite index while its enemy changes at random.",
     config: {
@@ -229,6 +239,7 @@ const PREBUILT_PRESETS: Preset[] = [
   },
   {
     id: "sevenfold",
+    zoom: 2.33,
     label: "Sevenfold",
     summary: "A modular seven-step relationship rule braids the swarm into repeating paths.",
     config: {
@@ -248,6 +259,7 @@ const PREBUILT_PRESETS: Preset[] = [
   },
   {
     id: "collapse",
+    zoom: 0.22,
     label: "Crossfire",
     summary: "Strong competing forces and random rewiring sustain broad turbulence.",
     config: {
@@ -263,6 +275,7 @@ const PREBUILT_PRESETS: Preset[] = [
   },
   {
     id: "outbreak",
+    zoom: 0.28,
     label: "Outbreak",
     summary: "Near-expansion and strong competing forces throw clusters across the field.",
     config: {
@@ -279,6 +292,7 @@ const PREBUILT_PRESETS: Preset[] = [
   },
   {
     id: "filaments",
+    zoom: 0.16,
     label: "Filaments",
     summary: "A long-lived ring leaves fine threads as adjacent dots pull past one another.",
     config: {
@@ -296,6 +310,7 @@ const PREBUILT_PRESETS: Preset[] = [
   },
   {
     id: "tribes",
+    zoom: 1.16,
     label: "Tribes",
     summary: "Warm cliques recruit and repel, repeatedly splitting into competing groups.",
     config: {
@@ -313,6 +328,7 @@ const PREBUILT_PRESETS: Preset[] = [
   },
   {
     id: "static",
+    zoom: 0.35,
     label: "Static",
     summary: "A large, fast-rewiring field flickers between balanced attraction and repulsion.",
     config: {
@@ -328,6 +344,7 @@ const PREBUILT_PRESETS: Preset[] = [
   },
   {
     id: "tidepool",
+    zoom: 0.12,
     label: "Tidepool",
     summary: "Slow rewiring and heavy trails make dense forms gather, stretch, and dissolve.",
     config: {
@@ -344,6 +361,7 @@ const PREBUILT_PRESETS: Preset[] = [
   },
   {
     id: "counterpoint",
+    zoom: 1.34,
     label: "Counterpoint",
     summary: "Three evenly offset index groups pull and push in a repeating exchange.",
     config: {
@@ -366,6 +384,7 @@ const PREBUILT_PRESETS: Preset[] = [
 const SPECIAL_PRESETS: Preset[] = [
   {
     id: "depth",
+    zoom: 0.94,
     label: "3D",
     summary: "Drag to orbit the swarm. Ctrl-drag to push dots away.",
     config: {
@@ -383,6 +402,7 @@ const SPECIAL_PRESETS: Preset[] = [
   },
   {
     id: "hyper",
+    zoom: 0.86,
     label: "4D",
     summary: "Dots dance in xyzw space, continuously projected through 3D.",
     config: {
@@ -401,6 +421,18 @@ const SPECIAL_PRESETS: Preset[] = [
 ];
 
 const PRESETS: Preset[] = [ORIGINAL_PRESET, ...PREBUILT_PRESETS, ...SPECIAL_PRESETS];
+
+// A custom link can describe a preset with a different colour, speed or count.
+// Match its motion rules once, before the first frame.
+function initialZoom(config: SimulationConfig) {
+  const match = PRESETS.find(({ config: preset }) =>
+    preset.dimensions === config.dimensions && preset.topology === config.topology &&
+    preset.contraction === config.contraction && preset.friendStep === config.friendStep &&
+    preset.enemyStep === config.enemyStep && preset.rewireChance === config.rewireChance &&
+    (config.topology !== "formula" ||
+      (preset.friendRule === config.friendRule && preset.enemyRule === config.enemyRule)));
+  return match?.zoom ?? (config.dimensions === 3 ? 0.94 : config.dimensions === 4 ? 0.86 : 0.8);
+}
 
 function boundedNumber(
   parameters: URLSearchParams,
@@ -768,7 +800,7 @@ export function DotSimulation() {
   const [interactionTool, setInteractionTool] = useState<InteractionTool>("hole");
   const [brushRadius, setBrushRadius] = useState(0.42);
   const [interactionStatus, setInteractionStatus] = useState("");
-  const cpuFraming = useRef(new Framing(2));
+  const framing = useRef(new Framing(ORIGINAL_PRESET.zoom));
   const keyboardNavigation = useRef(false);
   const painting = useRef<{ pointerId: number; tool: InteractionTool } | null>(null);
   const [fullscreenActive, setFullscreenActive] = useState(false);
@@ -847,7 +879,6 @@ export function DotSimulation() {
     if (gpuRef.current) {
       gpuRef.current.reset(toGpuConfig(resolvedConfig));
     } else {
-      cpuFraming.current = new Framing(2);
       danceRef.current = createDance(resolvedConfig);
     }
     musicRef.current?.accent();
@@ -900,6 +931,7 @@ export function DotSimulation() {
           friend: preset.config.friendRule,
           enemy: preset.config.enemyRule,
         });
+        framing.current = new Framing(preset.zoom);
         applyConfig({ ...preset.config });
       }
     },
@@ -1116,7 +1148,7 @@ export function DotSimulation() {
   const interactFromPointer = useCallback(
     (event: ReactPointerEvent<HTMLCanvasElement>, tool = interactionTool) => {
       const bounds = event.currentTarget.getBoundingClientRect();
-      const scale = (gpuRef.current?.viewScale ?? cpuFraming.current.scale) * Math.min(bounds.width, bounds.height) / 2;
+      const scale = framing.current.scale * Math.min(bounds.width, bounds.height) / 2;
       const modelX = (event.clientX - bounds.left - bounds.width / 2) / scale;
       const screenY = (event.clientY - bounds.top - bounds.height / 2) / scale;
       applyInteraction(modelX, gpuRef.current ? -screenY : screenY, tool);
@@ -1147,9 +1179,10 @@ export function DotSimulation() {
     };
   }, [spinning, config.dimensions]);
 
-  const resetViewRotation = useCallback(() => {
+  const resetView = useCallback(() => {
+    framing.current.reset();
     updateViewRotation(0, 0, 0, 0);
-    setInteractionStatus("View rotation reset.");
+    setInteractionStatus("View reset.");
   }, [updateViewRotation]);
 
   const beginCanvasGesture = useCallback(
@@ -1258,6 +1291,7 @@ export function DotSimulation() {
       if (cancelled) return;
       const sharedScenario = readSharedScenario(window.location.search);
       if (sharedScenario) {
+        framing.current = new Framing(initialZoom(sharedScenario.config));
         configRef.current = sharedScenario.config;
         ecologyPreviousDimensionsRef.current = sharedScenario.ecologyReturnDimensions;
         runningRef.current = sharedScenario.running;
@@ -1375,7 +1409,7 @@ export function DotSimulation() {
       };
       const draw = () => {
         const activeConfig = configRef.current;
-        gpu.frame(toGpuConfig(activeConfig), runningRef.current);
+        gpu.frame(toGpuConfig(activeConfig), runningRef.current, framing.current);
         if (activeConfig.ecology) {
           const stats = gpu.getEcologyStats();
           canvas.dataset.atomicUnits = String(stats.atomicUnits);
@@ -1538,7 +1572,6 @@ export function DotSimulation() {
       dance.enemies[dancer] = Math.floor(Math.random() * activeConfig.count);
     };
 
-    let nextFit = 0;
     const draw = (frameTime: number) => {
       const activeConfig = configRef.current;
       const rawElapsedMilliseconds = Math.max(0.01, frameTime - previousFrameTime);
@@ -1605,12 +1638,7 @@ export function DotSimulation() {
       context.fillStyle = color.dot;
 
       const positions = danceRef.current.positions;
-      if (runningRef.current && frameTime >= nextFit) {
-        cpuFraming.current.observe(fitScale(positions, 2, width, height, 2));
-        nextFit = frameTime + 750;
-      }
-      if (runningRef.current) cpuFraming.current.advance(elapsedSeconds);
-      const scale = Math.min(width, height) * cpuFraming.current.scale / 2;
+      const scale = Math.min(width, height) * framing.current.advance(elapsedSeconds) / 2;
       const centerX = width / 2;
       const centerY = height / 2;
 
@@ -1838,8 +1866,10 @@ export function DotSimulation() {
         if (configRef.current.ecology && dimensions > 2) setEcologyEnabled(false);
         setActiveMode("custom");
         updateCustom("dimensions", dimensions);
+      } else if (key === "+" || key === "=" || key === "-") {
+        framing.current.scroll(key === "-" ? 120 : -120);
       } else if (key === "0") {
-        resetViewRotation();
+        resetView();
       }
     };
 
@@ -1848,7 +1878,7 @@ export function DotSimulation() {
   }, [
     performanceOpen,
     reset,
-    resetViewRotation,
+    resetView,
     selectRandomPrebuilt,
     setEcologyEnabled,
     toggleCustom,
@@ -1964,6 +1994,11 @@ export function DotSimulation() {
         aria-description="Ctrl-drag to repel dots. Escape restores hidden controls."
         data-generation={generation}
         tabIndex={0}
+        onWheel={(event) => {
+          if (event.ctrlKey || event.metaKey) return;
+          const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? event.currentTarget.clientHeight : 1;
+          framing.current.scroll(event.deltaY * unit);
+        }}
         onPointerDown={beginCanvasGesture}
         onPointerMove={moveCanvasGesture}
         onPointerUp={endCanvasGesture}
@@ -2193,13 +2228,13 @@ export function DotSimulation() {
                 <ControlIcon name="spin" />{spinning ? "Stop spin" : "Spin"}
               </button>
               <button type="button" onClick={() => updateViewRotation(0, -Math.PI / 2, 0, 0)}><ControlIcon name="top" />Top</button>
-              <button type="button" onClick={resetViewRotation}><ControlIcon name="reset" />Reset</button>
+              <button type="button" onClick={resetView}><ControlIcon name="reset" />Reset</button>
             </div>
           )}
           <p className="gesture-tip">
             {config.dimensions >= 3 && "Drag to orbit. "}
             {config.dimensions === 4 && "Shift-drag to turn through W. "}
-            <kbd>Ctrl</kbd> + drag to repel. Space to pause or play.
+            Scroll to zoom. Press 0 to reset the view. <kbd>Ctrl</kbd> + drag to repel. Space to pause or play.
           </p>
           <details name="settings">
             <summary><ControlIcon name="sound" />Music & volume</summary>

@@ -1,4 +1,4 @@
-import { fitScale, Framing } from "./Framing";
+import type { Framing } from "./Framing";
 import { compileIndexFormula } from "./RelationshipRules";
 
 export type GpuTopology = "random" | "ring" | "cliques" | "formula";
@@ -360,12 +360,6 @@ export class GpuSimulation {
   private cameraFourthYaw = 0;
   private cameraFourthPitch = 0;
   private readonly maxPointSize: number;
-  private sampleBuffer: WebGLBuffer | null = null;
-  private sampleFence: WebGLSync | null = null;
-  private sample = new Float32Array(0);
-  private nextSample = 0;
-  private framing = new Framing(2);
-  get viewScale() { return this.framing.scale; }
   private ecologyCenter: [number, number] = [0, 0];
   private performanceElapsed = 0;
   private performanceFrames = 0;
@@ -448,10 +442,6 @@ export class GpuSimulation {
 
   reset(config: GpuConfig) {
     const gl = this.gl;
-    this.nextSample = 0;
-    gl.deleteSync(this.sampleFence);
-    this.sampleFence = null;
-    this.framing = new Framing(config.dimensions);
     this.count = Math.min(config.count, this.maximumCount);
     const headroom = Math.max(512, Math.ceil(this.count * 0.1));
     const reservedCount = Math.min(this.maximumCount, this.count + headroom);
@@ -558,7 +548,7 @@ export class GpuSimulation {
     this.firstFrame = true;
   }
 
-  frame(config: GpuConfig, running: boolean) {
+  frame(config: GpuConfig, running: boolean, framing: Framing) {
     const frameTime = performance.now();
     const rawElapsedMilliseconds = Math.max(0.01, frameTime - this.previousFrameTime);
     const elapsedSeconds = Math.min(0.1, rawElapsedMilliseconds / 1000);
@@ -595,8 +585,7 @@ export class GpuSimulation {
         this.respawn(Math.floor(Math.random() * this.count), undefined, undefined, config);
       }
     }
-    if (running) this.updateFraming(config, frameTime, elapsedSeconds);
-    this.draw(config);
+    this.draw(config, framing.advance(elapsedSeconds));
 
     this.performanceElapsed += rawElapsedMilliseconds;
     this.performanceFrames += 1;
@@ -860,8 +849,6 @@ export class GpuSimulation {
 
   destroy() {
     const gl = this.gl;
-    gl.deleteSync(this.sampleFence);
-    gl.deleteBuffer(this.sampleBuffer);
     gl.deleteTexture(this.positionTextures[0]);
     gl.deleteTexture(this.positionTextures[1]);
     gl.deleteTexture(this.friendTexture);
@@ -1437,42 +1424,7 @@ export class GpuSimulation {
     }
   }
 
-  // A small asynchronous read avoids waiting for the GPU on each frame.
-  private updateFraming(config: GpuConfig, now: number, elapsed: number) {
-    const gl = this.gl;
-    if (this.sampleFence) {
-      const status = gl.clientWaitSync(this.sampleFence, 0, 0);
-      if (status !== gl.TIMEOUT_EXPIRED) {
-        gl.deleteSync(this.sampleFence);
-        this.sampleFence = null;
-        if (status !== gl.WAIT_FAILED) {
-          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.sampleBuffer);
-          gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.sample);
-          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-          this.framing.observe(fitScale(this.sample, 4, this.width, this.height, config.dimensions,
-            this.cameraYaw, this.cameraPitch, this.cameraFourthYaw, this.cameraFourthPitch));
-        }
-      }
-    }
-    this.framing.advance(elapsed);
-    if (this.sampleFence || now < this.nextSample) return;
-    this.nextSample = now + 750;
-    const width = Math.min(this.textureSize, this.count);
-    const rows = Math.max(1, Math.min(Math.floor(this.count / width), Math.floor(4096 / width)));
-    if (this.sample.length !== width * rows * 4) this.sample = new Float32Array(width * rows * 4);
-    this.sampleBuffer ??= gl.createBuffer();
-    if (!this.sampleBuffer) return;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D,
-      this.positionTextures[this.activeTexture], 0);
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.sampleBuffer);
-    gl.bufferData(gl.PIXEL_PACK_BUFFER, this.sample.byteLength, gl.STREAM_READ);
-    gl.readPixels(0, 0, width, rows, gl.RGBA, gl.FLOAT, 0);
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    this.sampleFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-  }
-
-  private draw(config: GpuConfig) {
+  private draw(config: GpuConfig, viewScale: number) {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.renderFramebuffer);
     gl.viewport(0, 0, this.width, this.height);
@@ -1514,8 +1466,8 @@ export class GpuSimulation {
     ]);
     const shortEdge = Math.min(this.width, this.height);
     uniform2f(gl, this.drawProgram, "u_viewScale", [
-      (shortEdge / this.width) * this.viewScale,
-      (shortEdge / this.height) * this.viewScale,
+      (shortEdge / this.width) * viewScale,
+      (shortEdge / this.height) * viewScale,
     ]);
     uniform1f(
       gl,

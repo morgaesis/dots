@@ -1,10 +1,10 @@
 # Dancing Dots
 
-In the [original simulation](https://dots.morgaes.is/?p=o), each of 1,000 dots moves toward a friend and
+In the [original 2D simulation](https://dots.morgaes.is/?p=o&s=2&pal=i),
+each of 1,000 dots moves toward a friend and
 away from an enemy. Watch the dots gather into knots, pull apart and regroup.
-Then [try a 3D variation](https://dots.morgaes.is/?p=depth) with 80,000 dots.
 
-[![A blue swarm of dots twists into clusters in 3D.](public/media/preview.gif)](https://dots.morgaes.is/watch.html)
+[![A thousand blue dots gather into spirals and scatter across a dark canvas.](public/media/preview.gif)](https://dots.morgaes.is/watch.html)
 
 [Watch 30 seconds with sound](https://dots.morgaes.is/watch.html) ·
 [MP4](https://dots.morgaes.is/media/dots.mp4) ·
@@ -12,9 +12,12 @@ Then [try a 3D variation](https://dots.morgaes.is/?p=depth) with 80,000 dots.
 
 ## Things to try
 
+- **Zoom in or out.** Scroll over the [dots](https://dots.morgaes.is/?p=o) or press **+** or **-**.
+  Each preset starts at a fixed zoom level.
+  Press **0** to reset the view.
 - **Part the swarm.** Hold Ctrl and click or drag to push dots away.
   Press Space to freeze the pattern or resume motion.
-- **Explore the swarm.** Drag to orbit in 3D or 4D. Open **Controls** and
+- **[Explore in 3D](https://dots.morgaes.is/?p=depth).** Drag to orbit the swarm. Open **Controls** and
   choose **Top** for a bird’s-eye view, **Spin** for a slow turn around the
   vertical axis or **Reset** to face the front.
 - **Try the [4D swarm](https://dots.morgaes.is/?p=hyper).** Shift-drag to rotate

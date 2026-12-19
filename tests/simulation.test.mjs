@@ -84,29 +84,35 @@ test("preserves a diagonal pointer path from the prebuilt trigger into its menu"
   assert.equal(isPointerHeadingToRect(origin, { x: 900, y: 40 }, menu), false);
 });
 
-test("framing follows the swarm in both orientations and ignores removed dots", async () => {
-  const { fitScale } = await import("../app/Framing.ts");
-  const points = new Float32Array([-1, -1, 1, 1, 40, 40]);
-  assert.equal(fitScale(points, 2, 1280, 720, 2), 0.88);
-  assert.equal(fitScale(points, 2, 390, 844, 2), 0.88);
-  assert.equal(fitScale(points.map(x => x / 2).subarray(0, 4), 2, 800, 800, 2), 1.76);
-  assert.equal(fitScale(new Float32Array(), 4, 600, 800, 4), 1);
+test("zoom stays fixed until input, eases after scrolling and stops exactly", async () => {
+  const { Framing } = await import("../app/Framing.ts");
+  const camera = new Framing(0.22);
+  for (let i = 0; i < 2400; i++) assert.equal(camera.advance(1 / 60), 0.22);
+  camera.scroll(-120);
+  const first = camera.advance(1 / 60);
+  assert.ok(first > 0.22 && first < 0.24);
+  for (let i = 0; i < 60; i++) camera.advance(1 / 60);
+  const settled = camera.scale;
+  assert.ok(settled > first);
+  assert.equal(camera.advance(60), settled);
+  camera.scroll(240);
+  for (let i = 0; i < 60; i++) camera.advance(1 / 60);
+  assert.ok(camera.scale < 0.22);
+  camera.reset();
+  for (let i = 0; i < 60; i++) camera.advance(1 / 60);
+  assert.equal(camera.scale, 0.22);
 });
 
-test("framing holds through startup and brief excursions, then eases into a persistent change", async () => {
+test("small trackpad deltas accumulate like the same wheel distance", async () => {
   const { Framing } = await import("../app/Framing.ts");
-  const camera = new Framing(3);
-  for (const fit of [0.93, 1.22, 1.34, 1.35, 1.16, 0.97, 0.6, 0.6, 1]) {
-    camera.observe(fit);
-    camera.advance(0.75);
+  const wheel = new Framing(1);
+  const trackpad = new Framing(1);
+  wheel.scroll(120);
+  for (let i = 0; i < 60; i++) {
+    trackpad.scroll(2);
+    trackpad.advance(1 / 60);
+    wheel.advance(1 / 60);
   }
-  assert.equal(camera.scale, 0.94);
-  for (let i = 0; i < 3; i++) camera.observe(0.6);
-  camera.advance(1 / 60);
-  assert.ok(camera.scale < 0.94 && camera.scale > 0.93);
-  camera.advance(10);
-  assert.ok(Math.abs(camera.scale - 0.6) < 0.001);
-  for (let i = 0; i < 8; i++) camera.observe(1.4);
-  camera.advance(1);
-  assert.ok(camera.scale > 0.6 && camera.scale < 1.4);
+  for (let i = 0; i < 60; i++) trackpad.advance(1 / 60);
+  assert.ok(Math.abs(trackpad.scale - wheel.scale) < 1e-12);
 });
