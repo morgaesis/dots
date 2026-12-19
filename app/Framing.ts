@@ -33,3 +33,32 @@ export function fitScale(points: Float32Array, stride: 2 | 4, width: number, hei
   const extent = radii[Math.ceil(radii.length * 0.997) - 1];
   return Math.min(6, Math.max(0.08, 0.88 / Math.max(0.01, extent)));
 }
+
+// The cloud contracts during startup. Start near its settled size instead of
+// zooming into that transient minimum. Scale is relative to the short edge.
+export class Framing {
+  scale: number;
+  private target: number;
+  private streak = 0;
+
+  constructor(dimensions: number) {
+    this.scale = this.target = dimensions === 3 ? 0.94 : dimensions === 4 ? 0.86 : 0.8;
+  }
+
+  observe(fit: number) {
+    // Require persistent clipping or substantial empty space. Stop tracking
+    // once inside the band, even if the swarm continues to breathe.
+    const ratio = fit / this.target;
+    const direction = ratio < 0.84 ? -1 : ratio > 1.85 ? 1 : 0;
+    this.streak = direction === Math.sign(this.streak) ? this.streak + direction : direction;
+    if (this.streak <= -3 || this.streak >= 8) {
+      this.target = fit;
+      this.streak = 0;
+    }
+  }
+
+  advance(seconds: number) {
+    const rate = this.target < this.scale ? 0.8 : 0.35;
+    this.scale += (this.target - this.scale) * (1 - Math.exp(-rate * seconds));
+  }
+}

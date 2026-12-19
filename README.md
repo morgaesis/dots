@@ -12,17 +12,16 @@ Then [try a 3D variation](https://dots.morgaes.is/?p=depth) with 80,000 dots.
 
 ## Things to try
 
-- **Part the swarm.** Hold Ctrl and click among the dots to push them away.
+- **Part the swarm.** Hold Ctrl and click or drag to push dots away.
   Press Space to freeze the pattern or resume motion.
 - **Explore the swarm.** Drag to orbit in 3D or 4D. Open **Controls** and
   choose **Top** for a bird’s-eye view, **Spin** for a slow turn around the
   vertical axis or **Reset** to face the front.
-- **Follow the blue cube.** A [tesseract](https://dots.morgaes.is/?p=tesseract)
-  is a four-dimensional cube. In the 3D projection, the blue cube appears
-  to pass through the orange one. The eight edges between them stay connected.
-  Shift-drag to turn it through the fourth dimension yourself.
+- **Try the [4D swarm](https://dots.morgaes.is/?p=hyper).** Shift-drag to rotate
+  through the fourth dimension. Watch the dots change colour as they move
+  along the fourth axis.
 - **Add a soundtrack.** Under **Controls** → **Music & volume**, turn on
-  **Music**. **Auto** pairs the 4D views with **Prism** and the other views
+  **Music**. **Auto** pairs the 4D swarm with **Prism** and the other views
   with **Organ**. Pick a track to keep it playing across modes.
 - **Grow a colony.** Turn on **Ecology** under **Controls** → **Rules & ecology** to watch
   colonies feed, grow and burst into individual dots.
@@ -43,7 +42,7 @@ npm ci
 npm run dev
 ```
 
-Open the local URL Vite prints. Add `?p=tesseract` to start with the hypercube.
+Open the local URL Vite prints. Add `?p=depth` to start in 3D.
 
 - `npm test` checks the controls, geometry, pointer navigation and formula parser.
 - `npm run build` type-checks the app and writes the static site to `dist/`.

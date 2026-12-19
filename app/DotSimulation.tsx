@@ -12,13 +12,13 @@ import {
   type InteractionTool,
   type SimulationPerformance,
 } from "./GpuSimulation";
-import { fitScale } from "./Framing";
+import { fitScale, Framing } from "./Framing";
 import { ControlIcon } from "./ControlIcon";
 import { AmbientOrgan } from "./AmbientOrgan";
 import { isPointerHeadingToRect } from "./PointerIntent";
 import { compileIndexFormula, validateIndexFormula } from "./RelationshipRules";
 
-type Topology = "random" | "ring" | "cliques" | "formula" | "tesseract";
+type Topology = "random" | "ring" | "cliques" | "formula";
 type Palette = "chalk" | "ember" | "ice";
 
 type SimulationConfig = {
@@ -363,31 +363,11 @@ const PREBUILT_PRESETS: Preset[] = [
   },
 ];
 
-const TESSERACT_VIEW = { yaw: 0.55, pitch: -0.38, fourthYaw: 0, fourthPitch: 0 };
-
 const SPECIAL_PRESETS: Preset[] = [
-  {
-    id: "tesseract",
-    label: "Tesseract",
-    summary: "A cube within a cube. Watch the two swap places as the fourth dimension turns.",
-    config: {
-      ...ORIGINAL_CONFIG,
-      topology: "tesseract",
-      count: 4096,
-      dimensions: 4,
-      contraction: 1,
-      friendStep: 0,
-      enemyStep: 0,
-      rewireChance: 0,
-      pointSize: 2,
-      trail: 0,
-      palette: "ice",
-    },
-  },
   {
     id: "depth",
     label: "3D",
-    summary: "Drag to orbit the swarm. Ctrl-click to push dots away.",
+    summary: "Drag to orbit the swarm. Ctrl-drag to push dots away.",
     config: {
       ...ORIGINAL_CONFIG,
       count: 80_000,
@@ -465,7 +445,7 @@ function readSharedScenario(search: string): SharedScenario | null {
   const key = (short: string, legacy: string) => compact ? short : legacy;
   const dimensions = boundedNumber(parameters, key("d", "dimensions"), baseline.dimensions, 2, 4);
   const topologyValue = parameters.get(key("g", "topology"));
-  const topology = (["random", "ring", "cliques", "formula", "tesseract"] as const).includes(
+  const topology = (["random", "ring", "cliques", "formula"] as const).includes(
     topologyValue as Topology,
   )
     ? topologyValue as Topology
@@ -491,8 +471,7 @@ function readSharedScenario(search: string): SharedScenario | null {
   const interactionTool = requestedTool === "orbit" ? "hole" : requestedTool;
   const friendRule = validFormula(parameters.get(key("fr", "friendRule")), baseline.friendRule);
   const enemyRule = validFormula(parameters.get(key("er", "enemyRule")), baseline.enemyRule);
-  const rotationValues = parameters.get("o")?.split(",").map(Number) ??
-    (activeMode === "tesseract" ? [TESSERACT_VIEW.yaw, TESSERACT_VIEW.pitch] : []);
+  const rotationValues = parameters.get("o")?.split(",").map(Number) ?? [];
 
   return {
     activeMode,
@@ -582,7 +561,6 @@ function sharedScenarioSearch(scenario: SharedScenario) {
   if (
     config.dimensions >= 3 &&
     (
-      scenario.activeMode === "tesseract" ||
       Math.abs(scenario.viewRotation.yaw) > 0.001 ||
       Math.abs(scenario.viewRotation.pitch) > 0.001 ||
       Math.abs(scenario.viewRotation.fourthYaw ?? 0) > 0.001 ||
@@ -745,8 +723,6 @@ export function DotSimulation() {
   const prebuiltButtonRef = useRef<HTMLButtonElement>(null);
   const prebuiltCloseTimerRef = useRef<number | null>(null);
   const prebuiltIntentCleanupRef = useRef<(() => void) | null>(null);
-  const customButtonRef = useRef<HTMLButtonElement>(null);
-  const customPanelRef = useRef<HTMLElement>(null);
   const aboutButtonRef = useRef<HTMLButtonElement>(null);
   const aboutPanelRef = useRef<HTMLElement>(null);
   const performanceButtonRef = useRef<HTMLButtonElement>(null);
@@ -792,8 +768,9 @@ export function DotSimulation() {
   const [interactionTool, setInteractionTool] = useState<InteractionTool>("hole");
   const [brushRadius, setBrushRadius] = useState(0.42);
   const [interactionStatus, setInteractionStatus] = useState("");
-  const cpuScale = useRef(0.8);
-  const painting = useRef<number | null>(null);
+  const cpuFraming = useRef(new Framing(2));
+  const keyboardNavigation = useRef(false);
+  const painting = useRef<{ pointerId: number; tool: InteractionTool } | null>(null);
   const [fullscreenActive, setFullscreenActive] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
   const [spinning, setSpinning] = useState(false);
@@ -870,6 +847,7 @@ export function DotSimulation() {
     if (gpuRef.current) {
       gpuRef.current.reset(toGpuConfig(resolvedConfig));
     } else {
+      cpuFraming.current = new Framing(2);
       danceRef.current = createDance(resolvedConfig);
     }
     musicRef.current?.accent();
@@ -916,7 +894,6 @@ export function DotSimulation() {
       setActiveMode(mode);
       setInteractionTool("hole");
       setInteractionStatus("");
-      if (mode === "tesseract") updateViewRotation(TESSERACT_VIEW.yaw, TESSERACT_VIEW.pitch, 0, 0);
       const preset = PRESETS.find((item) => item.id === mode);
       if (preset) {
         setRuleDrafts({
@@ -926,7 +903,7 @@ export function DotSimulation() {
         applyConfig({ ...preset.config });
       }
     },
-    [applyConfig, closePrebuilts, updateViewRotation],
+    [applyConfig, closePrebuilts],
   );
 
   const selectRandomPrebuilt = useCallback(() => {
@@ -942,11 +919,6 @@ export function DotSimulation() {
     setPerformanceOpen(false);
     setCustomOpen((value) => !value);
   }, [closePrebuilts]);
-
-  const closeCustom = useCallback(() => {
-    setCustomOpen(false);
-    requestAnimationFrame(() => customButtonRef.current?.focus());
-  }, []);
 
   const closeAbout = useCallback(() => {
     setAboutOpen(false);
@@ -966,10 +938,6 @@ export function DotSimulation() {
       const previousConfig = configRef.current;
       let nextConfig = { ...previousConfig, [key]: value };
       const gpu = gpuRef.current;
-      if (key === "topology" && value === "tesseract") {
-        selectMode("tesseract");
-        return;
-      }
       if (key === "count") {
         if (gpu) {
           nextConfig = {
@@ -993,7 +961,7 @@ export function DotSimulation() {
       configRef.current = nextConfig;
       setConfig(nextConfig);
     },
-    [interactionTool, selectMode],
+    [interactionTool],
   );
 
   const setEcologyEnabled = useCallback((enabled: boolean) => {
@@ -1135,7 +1103,7 @@ export function DotSimulation() {
   const selectInteractionTool = useCallback((tool: InteractionTool) => {
     setInteractionTool(tool);
     setInteractionStatus(
-      tool === "hole" ? "Ctrl-click the swarm to repel dots." : tool === "orbit"
+      tool === "hole" ? "Ctrl-drag the swarm to repel dots." : tool === "orbit"
         ? "Orbit active. Shift-drag rotates through W in 4D."
         : `${tool === "add" ? "Add dots" : "Remove dots"} active.`,
     );
@@ -1148,7 +1116,7 @@ export function DotSimulation() {
   const interactFromPointer = useCallback(
     (event: ReactPointerEvent<HTMLCanvasElement>, tool = interactionTool) => {
       const bounds = event.currentTarget.getBoundingClientRect();
-      const scale = (gpuRef.current?.viewScale ?? cpuScale.current) * Math.min(bounds.width, bounds.height) / 2;
+      const scale = (gpuRef.current?.viewScale ?? cpuFraming.current.scale) * Math.min(bounds.width, bounds.height) / 2;
       const modelX = (event.clientX - bounds.left - bounds.width / 2) / scale;
       const screenY = (event.clientY - bounds.top - bounds.height / 2) / scale;
       applyInteraction(modelX, gpuRef.current ? -screenY : screenY, tool);
@@ -1193,13 +1161,10 @@ export function DotSimulation() {
         setHudVisible(true);
         return;
       }
-      if (event.ctrlKey && event.button === 0) {
-        interactFromPointer(event, "hole");
-        return;
-      }
+      const repel = event.ctrlKey && event.button === 0;
       const brush = interactionTool === "add" || interactionTool === "remove";
       const shouldOrbit = configRef.current.dimensions >= 3 && (!brush || event.button === 2 || event.altKey);
-      if (shouldOrbit) {
+      if (!repel && shouldOrbit) {
         setSpinning(false);
         orbitGestureRef.current = {
           pointerId: event.pointerId,
@@ -1212,9 +1177,10 @@ export function DotSimulation() {
         };
         return;
       }
-      if (brush && event.button === 0) {
-        painting.current = event.pointerId;
-        interactFromPointer(event);
+      if (repel || (brush && event.button === 0)) {
+        const tool = repel ? "hole" : interactionTool;
+        painting.current = { pointerId: event.pointerId, tool };
+        interactFromPointer(event, tool);
       }
     },
     [hideControls, hudVisible, interactionTool, interactFromPointer],
@@ -1255,19 +1221,15 @@ export function DotSimulation() {
         gesture.lastY = event.clientY;
         return;
       }
-      if (
-        painting.current === event.pointerId &&
-        (interactionTool === "add" || interactionTool === "remove") &&
-        event.buttons === 1
-      ) {
-        interactFromPointer(event);
+      if (painting.current?.pointerId === event.pointerId && (event.buttons & 1)) {
+        interactFromPointer(event, painting.current.tool);
       }
     },
-    [interactionTool, interactFromPointer, updateViewRotation],
+    [interactFromPointer, updateViewRotation],
   );
 
   const finishCanvasOrbit = useCallback((pointerId: number) => {
-    if (painting.current === pointerId) painting.current = null;
+    if (painting.current?.pointerId === pointerId) painting.current = null;
     if (orbitGestureRef.current?.pointerId !== pointerId) return;
     orbitGestureRef.current = null;
     setOrbiting(false);
@@ -1577,7 +1539,6 @@ export function DotSimulation() {
     };
 
     let nextFit = 0;
-    let targetScale = 0.8;
     const draw = (frameTime: number) => {
       const activeConfig = configRef.current;
       const rawElapsedMilliseconds = Math.max(0.01, frameTime - previousFrameTime);
@@ -1644,12 +1605,12 @@ export function DotSimulation() {
       context.fillStyle = color.dot;
 
       const positions = danceRef.current.positions;
-      if (frameTime >= nextFit) {
-        targetScale = fitScale(positions, 2, width, height, 2);
-        nextFit = frameTime + 300;
+      if (runningRef.current && frameTime >= nextFit) {
+        cpuFraming.current.observe(fitScale(positions, 2, width, height, 2));
+        nextFit = frameTime + 750;
       }
-      cpuScale.current += (targetScale - cpuScale.current) * (1 - Math.exp(-4 * elapsedSeconds));
-      const scale = Math.min(width, height) * cpuScale.current / 2;
+      if (runningRef.current) cpuFraming.current.advance(elapsedSeconds);
+      const scale = Math.min(width, height) * cpuFraming.current.scale / 2;
       const centerX = width / 2;
       const centerY = height / 2;
 
@@ -1677,21 +1638,6 @@ export function DotSimulation() {
       cancelAnimationFrame(animationFrame);
     };
   }, []);
-
-  useEffect(() => {
-    if (!customOpen) return;
-    const focusFrame = requestAnimationFrame(() => {
-      customPanelRef.current?.querySelector<HTMLElement>(".panel-close")?.focus();
-    });
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeCustom();
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => {
-      cancelAnimationFrame(focusFrame);
-      window.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [closeCustom, customOpen]);
 
   useEffect(() => {
     if (!aboutOpen) return;
@@ -1828,6 +1774,7 @@ export function DotSimulation() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Tab") keyboardNavigation.current = true;
       if (
         event.key === "," &&
         (event.ctrlKey || event.metaKey) &&
@@ -1843,6 +1790,11 @@ export function DotSimulation() {
         return;
       }
 
+      if (event.key === "Escape") {
+        setCustomOpen(false);
+        canvasRef.current?.focus({ preventScroll: true });
+        return;
+      }
       const target = event.target;
       const textEditingInput = target instanceof HTMLInputElement && ![
         "button",
@@ -1852,22 +1804,25 @@ export function DotSimulation() {
       ].includes(target.type);
       if (
         textEditingInput ||
-        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLSelectElement && (keyboardNavigation.current || event.code !== "Space")) ||
         target instanceof HTMLTextAreaElement ||
         (target instanceof HTMLElement && target.isContentEditable) ||
         event.ctrlKey ||
         event.metaKey ||
-        event.altKey ||
-        event.repeat
+        event.altKey
       ) {
         return;
       }
 
       const key = event.key.toLowerCase();
       if (event.code === "Space") {
-        if (target instanceof HTMLButtonElement || target instanceof HTMLInputElement) return;
+        // Preserve native Space activation when tabbing through the controls.
+        if (keyboardNavigation.current && target instanceof HTMLElement &&
+            target.matches("button, summary, input[type=checkbox], input[type=radio]")) return;
         event.preventDefault();
-        toggleRunning();
+        if (!event.repeat) toggleRunning();
+      } else if (event.repeat) {
+        return;
       } else if (key === "f") {
         event.preventDefault();
         void toggleFullscreen();
@@ -1950,6 +1905,7 @@ export function DotSimulation() {
       window.addEventListener("keydown", restore);
       return () => window.removeEventListener("keydown", restore);
     }
+    if (customOpen) return;
     let hideTimer = window.setTimeout(() => setHudVisible(false), 10_000);
     const revealHud = () => {
       setHudVisible(true);
@@ -1969,7 +1925,7 @@ export function DotSimulation() {
       window.removeEventListener("wheel", revealHud);
       window.removeEventListener("keydown", revealHud);
     };
-  }, [fullscreenActive, hideControls]);
+  }, [customOpen, fullscreenActive, hideControls]);
 
   useEffect(() => {
     musicRef.current?.setIntensity(getMusicIntensity(config, running));
@@ -1992,6 +1948,7 @@ export function DotSimulation() {
 
   return (
     <main
+      onPointerDownCapture={() => { keyboardNavigation.current = false; }}
       className={`simulation-shell ${hideControls ? "recording" : ""} ${!hudVisible ? "hud-hidden" : ""} ${aboutOpen ? "about-open" : ""}`}
     >
       <canvas
@@ -2004,7 +1961,7 @@ export function DotSimulation() {
               ? `Interactive 2D dot field. ${activeToolLabel} tool active.`
               : "2D dot simulation"
         }
-        aria-description="Ctrl-click to repel dots. Escape restores hidden controls."
+        aria-description="Ctrl-drag to repel dots. Escape restores hidden controls."
         data-generation={generation}
         tabIndex={0}
         onPointerDown={beginCanvasGesture}
@@ -2202,25 +2159,19 @@ export function DotSimulation() {
 
       <button
         type="button"
-        ref={customButtonRef}
         className="controls-trigger"
         aria-expanded={customOpen}
         aria-controls="custom-rules-panel"
         onClick={toggleCustom}
       >
-        <ControlIcon name="sliders" /> Controls
+        <span aria-hidden="true">{customOpen ? "×" : "+"}</span>{customOpen ? "Close" : "Controls"}
       </button>
       <aside
         hidden={!customOpen}
-        ref={customPanelRef}
         id="custom-rules-panel"
         className="custom-panel"
         aria-label="Simulation controls"
       >
-        <div className="panel-heading">
-          <h2>Controls</h2>
-          <button type="button" className="panel-close" onClick={closeCustom} aria-label="Close controls">×</button>
-        </div>
         <div className="panel-body">
           <div className="quick-actions">
             <button type="button" onClick={toggleRunning} aria-pressed={!running}>
@@ -2248,7 +2199,7 @@ export function DotSimulation() {
           <p className="gesture-tip">
             {config.dimensions >= 3 && "Drag to orbit. "}
             {config.dimensions === 4 && "Shift-drag to turn through W. "}
-            <kbd>Ctrl</kbd> + click to repel.
+            <kbd>Ctrl</kbd> + drag to repel. Space to pause or play.
           </p>
           <details name="settings">
             <summary><ControlIcon name="sound" />Music & volume</summary>
@@ -2362,7 +2313,6 @@ export function DotSimulation() {
                 }
               >
                 <option value="random">Random</option>
-                <option value="tesseract">Tesseract edges</option>
                 <option value="ring">Chained ring</option>
                 <option value="cliques">Friend cliques</option>
                 <option value="formula">Index formulas</option>

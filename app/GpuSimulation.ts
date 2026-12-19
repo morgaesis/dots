@@ -1,8 +1,7 @@
-import { fitScale } from "./Framing";
-import { edgePoint } from "./Tesseract";
+import { fitScale, Framing } from "./Framing";
 import { compileIndexFormula } from "./RelationshipRules";
 
-export type GpuTopology = "random" | "ring" | "cliques" | "formula" | "tesseract";
+export type GpuTopology = "random" | "ring" | "cliques" | "formula";
 export type InteractionTool = "hole" | "add" | "remove" | "orbit";
 
 export type SimulationPerformance = {
@@ -202,7 +201,6 @@ uniform sampler2D u_positions;
 uniform int u_textureSize;
 uniform vec2 u_viewScale;
 uniform float u_pointSize;
-uniform float u_pulse;
 uniform int u_dimensions;
 uniform int u_ecology;
 uniform vec2 u_viewRotation;
@@ -235,11 +233,9 @@ void main() {
   float perspectiveScale = 1.0;
 
   if (u_dimensions >= 4) {
-    float originalW = position.w;
     position.xw = rotatePair(position.xw, u_fourthRotation.x);
     position.yw = rotatePair(position.yw, u_fourthRotation.y);
-    v_fourth = u_pulse >= 0.0 ? clamp(0.5 + originalW * 0.5, 0.0, 1.0)
-                              : clamp(0.5 + position.w * 0.28, 0.0, 1.0);
+    v_fourth = clamp(0.5 + position.w * 0.28, 0.0, 1.0);
     float fourDimensionalPerspective = 2.8 / (3.8 - position.w);
     position.xyz *= fourDimensionalPerspective;
     perspectiveScale *= fourDimensionalPerspective;
@@ -264,11 +260,6 @@ void main() {
   ) * (u_dimensions >= 4 ? 1.45 : 1.0) * (u_dimensions >= 3
     ? clamp(perspectiveScale, 0.52, 2.1) * mix(0.72, 1.42, v_depth)
     : 1.0);
-  if (u_pulse >= 0.0) {
-    float phase = float(gl_VertexID / 32) / 128.0;
-    float wave = fract(phase - u_pulse * 0.18 + float(gl_VertexID % 4) * 0.25);
-    gl_PointSize *= 1.0 + 1.8 * pow(wave, 14.0);
-  }
 }`;
 
 const DRAW_FRAGMENT_SHADER = `#version 300 es
@@ -368,15 +359,13 @@ export class GpuSimulation {
   private cameraPitch = 0;
   private cameraFourthYaw = 0;
   private cameraFourthPitch = 0;
-  private pulseTime = 0;
-  private fold = 0;
   private readonly maxPointSize: number;
   private sampleBuffer: WebGLBuffer | null = null;
   private sampleFence: WebGLSync | null = null;
   private sample = new Float32Array(0);
   private nextSample = 0;
-  private targetScale = 0.8;
-  viewScale = 0.8;
+  private framing = new Framing(2);
+  get viewScale() { return this.framing.scale; }
   private ecologyCenter: [number, number] = [0, 0];
   private performanceElapsed = 0;
   private performanceFrames = 0;
@@ -459,10 +448,10 @@ export class GpuSimulation {
 
   reset(config: GpuConfig) {
     const gl = this.gl;
-    this.pulseTime = this.fold = this.nextSample = 0;
+    this.nextSample = 0;
     gl.deleteSync(this.sampleFence);
     this.sampleFence = null;
-    this.viewScale = this.targetScale = config.topology === "tesseract" ? 0.46 : 0.8;
+    this.framing = new Framing(config.dimensions);
     this.count = Math.min(config.count, this.maximumCount);
     const headroom = Math.max(512, Math.ceil(this.count * 0.1));
     const reservedCount = Math.min(this.maximumCount, this.count + headroom);
@@ -493,10 +482,7 @@ export class GpuSimulation {
 
     for (let index = 0; index < this.count; index += 1) {
       const offset = index * 4;
-      if (config.topology === "tesseract") {
-        const samples = Math.ceil((this.count - index % 32) / 32);
-        positions.set(edgePoint(index % 32, Math.floor(index / 32) / Math.max(1, samples - 1)), offset);
-      } else if (config.topology === "ring") {
+      if (config.topology === "ring") {
         const angle = (index / this.count) * Math.PI * 2;
         positions[offset] = Math.cos(angle);
         positions[offset + 1] = Math.sin(angle);
@@ -577,15 +563,11 @@ export class GpuSimulation {
     const rawElapsedMilliseconds = Math.max(0.01, frameTime - this.previousFrameTime);
     const elapsedSeconds = Math.min(0.1, rawElapsedMilliseconds / 1000);
     this.previousFrameTime = frameTime;
-    const folding = config.topology === "tesseract" && config.dimensions === 4;
-    if (running && folding) this.pulseTime += elapsedSeconds * config.speed;
-    this.fold = folding ? this.pulseTime * 0.48 : 0;
     this.repulsiveFields = this.repulsiveFields.filter(
       (field) => field.expiresAt > frameTime,
     );
     let iterations = 0;
-    const fixedEdges = folding && config.friendStep === 0 && config.enemyStep === 0 && config.contraction === 1;
-    if (running && !fixedEdges) {
+    if (running) {
       this.iterationCarry += config.speed;
       iterations = Math.floor(this.iterationCarry);
       this.iterationCarry -= iterations;
@@ -613,7 +595,7 @@ export class GpuSimulation {
         this.respawn(Math.floor(Math.random() * this.count), undefined, undefined, config);
       }
     }
-    this.updateFraming(config, frameTime, elapsedSeconds);
+    if (running) this.updateFraming(config, frameTime, elapsedSeconds);
     this.draw(config);
 
     this.performanceElapsed += rawElapsedMilliseconds;
@@ -931,7 +913,7 @@ export class GpuSimulation {
       this.cameraPitch,
     ]);
     uniform2f(gl, this.updateProgram, "u_fourthRotation", [
-      this.cameraFourthYaw + this.fold,
+      this.cameraFourthYaw,
       this.cameraFourthPitch,
     ]);
     const brush = this.pendingBrush;
@@ -1141,7 +1123,7 @@ export class GpuSimulation {
       [point[0], point[3]] = rotatePairValues(
         point[0],
         point[3],
-        -(this.cameraFourthYaw + this.fold),
+        -this.cameraFourthYaw,
       );
     }
     return point;
@@ -1467,15 +1449,14 @@ export class GpuSimulation {
           gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.sampleBuffer);
           gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.sample);
           gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-          this.targetScale = fitScale(this.sample, 4, this.width, this.height, config.dimensions,
-            this.cameraYaw, this.cameraPitch, this.cameraFourthYaw + this.fold, this.cameraFourthPitch);
+          this.framing.observe(fitScale(this.sample, 4, this.width, this.height, config.dimensions,
+            this.cameraYaw, this.cameraPitch, this.cameraFourthYaw, this.cameraFourthPitch));
         }
       }
     }
-    const rate = this.targetScale < this.viewScale ? 9 : 3;
-    this.viewScale += (this.targetScale - this.viewScale) * (1 - Math.exp(-rate * elapsed));
+    this.framing.advance(elapsed);
     if (this.sampleFence || now < this.nextSample) return;
-    this.nextSample = now + (config.topology === "tesseract" ? 85 : 300);
+    this.nextSample = now + 750;
     const width = Math.min(this.textureSize, this.count);
     const rows = Math.max(1, Math.min(Math.floor(this.count / width), Math.floor(4096 / width)));
     if (this.sample.length !== width * rows * 4) this.sample = new Float32Array(width * rows * 4);
@@ -1523,13 +1504,12 @@ export class GpuSimulation {
     );
     uniform1i(gl, this.drawProgram, "u_textureSize", this.textureSize);
     uniform1i(gl, this.drawProgram, "u_dimensions", config.dimensions);
-    uniform1f(gl, this.drawProgram, "u_pulse", config.topology === "tesseract" ? this.pulseTime : -1);
     uniform2f(gl, this.drawProgram, "u_viewRotation", [
       this.cameraYaw,
       this.cameraPitch,
     ]);
     uniform2f(gl, this.drawProgram, "u_fourthRotation", [
-      this.cameraFourthYaw + this.fold,
+      this.cameraFourthYaw,
       this.cameraFourthPitch,
     ]);
     const shortEdge = Math.min(this.width, this.height);

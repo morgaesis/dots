@@ -35,7 +35,7 @@ test("renders the simulation controls and presets", async (t) => {
   assert.match(html, />3D</);
   assert.match(html, />4D</);
   assert.match(html, /Rules &amp; ecology/);
-  assert.match(html, /Tesseract/);
+  assert.doesNotMatch(html, /Tesseract/);
   assert.match(html, /Auto · Organ/);
   assert.match(html, />Prism</);
   assert.match(html, /aria-expanded="false"/);
@@ -84,24 +84,6 @@ test("preserves a diagonal pointer path from the prebuilt trigger into its menu"
   assert.equal(isPointerHeadingToRect(origin, { x: 900, y: 40 }, menu), false);
 });
 
-test("the tesseract joins 16 vertices with 32 distinct edges", async () => {
-  const { edgePoint } = await import("../app/Tesseract.ts");
-  const vertices = new Map();
-  const edges = new Set();
-  for (let edge = 0; edge < 32; edge++) {
-    const a = edgePoint(edge, 0);
-    const b = edgePoint(edge, 1);
-    assert.equal(a.filter((value, axis) => value !== b[axis]).length, 1);
-    edges.add([a.join(), b.join()].sort().join("|"));
-    for (const vertex of [a.join(), b.join()]) {
-      vertices.set(vertex, (vertices.get(vertex) ?? 0) + 1);
-    }
-  }
-  assert.equal(edges.size, 32);
-  assert.equal(vertices.size, 16);
-  for (const degree of vertices.values()) assert.equal(degree, 4);
-});
-
 test("framing follows the swarm in both orientations and ignores removed dots", async () => {
   const { fitScale } = await import("../app/Framing.ts");
   const points = new Float32Array([-1, -1, 1, 1, 40, 40]);
@@ -109,4 +91,22 @@ test("framing follows the swarm in both orientations and ignores removed dots", 
   assert.equal(fitScale(points, 2, 390, 844, 2), 0.88);
   assert.equal(fitScale(points.map(x => x / 2).subarray(0, 4), 2, 800, 800, 2), 1.76);
   assert.equal(fitScale(new Float32Array(), 4, 600, 800, 4), 1);
+});
+
+test("framing holds through startup and brief excursions, then eases into a persistent change", async () => {
+  const { Framing } = await import("../app/Framing.ts");
+  const camera = new Framing(3);
+  for (const fit of [0.93, 1.22, 1.34, 1.35, 1.16, 0.97, 0.6, 0.6, 1]) {
+    camera.observe(fit);
+    camera.advance(0.75);
+  }
+  assert.equal(camera.scale, 0.94);
+  for (let i = 0; i < 3; i++) camera.observe(0.6);
+  camera.advance(1 / 60);
+  assert.ok(camera.scale < 0.94 && camera.scale > 0.93);
+  camera.advance(10);
+  assert.ok(Math.abs(camera.scale - 0.6) < 0.001);
+  for (let i = 0; i < 8; i++) camera.observe(1.4);
+  camera.advance(1);
+  assert.ok(camera.scale > 0.6 && camera.scale < 1.4);
 });
