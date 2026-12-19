@@ -4,7 +4,7 @@ In the [original 2D simulation](https://dots.morgaes.is/?p=o&s=2&pal=i),
 each of 1,000 dots moves toward a friend and
 away from an enemy. Watch the dots gather into knots, pull apart and regroup.
 
-[![A thousand blue dots gather into spirals and scatter across a dark canvas.](public/media/preview.gif)](https://dots.morgaes.is/watch.html)
+[![A thousand blue dots gather into spirals and scatter across a dark canvas.](public/media/swarm-2d.gif)](https://dots.morgaes.is/watch.html)
 
 [Watch 30 seconds with sound](https://dots.morgaes.is/watch.html) ·
 [MP4](https://dots.morgaes.is/media/dots.mp4) ·
